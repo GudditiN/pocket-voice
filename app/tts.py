@@ -77,16 +77,35 @@ def _explain(prefix: str, e: Exception) -> AppError:
     return AppError("tts", f"{prefix}: {text}")
 
 
-def _model_config(key: str) -> str | None:
-    """The config to load a model from. Some models need their files fetched together first."""
-    entry = models.MODELS[key]
-    snap = entry.get("snapshot")
-    if not snap:
-        return entry["config"]
-    from huggingface_hub import snapshot_download
+_FILE_SETTING = re.compile(r"^(\s*(?:weights_path|weights_path_without_voice_cloning|tokenizer_path)\s*:\s*)([^\s#]+)\s*$",
+                           re.MULTILINE)
 
-    folder = snapshot_download(repo_id=snap["repo"], allow_patterns=snap["files"])
-    return str(Path(folder) / "config.yaml")
+
+def point_config_at_repo(text: str, repo: str) -> str:
+    """Make bare file names in a model config into hf:// links to that repo.
+
+    pocket-tts reads any other path relative to the folder the app runs from, not relative to the config file.
+    """
+    def fix(m: re.Match) -> str:
+        value = m.group(2).strip("'\"")
+        return m.group(0) if "://" in value or value in ("null", "~") else f"{m.group(1)}hf://{repo}/{value}"
+
+    return _FILE_SETTING.sub(fix, text)
+
+
+def _model_config(key: str) -> str | None:
+    """The config to load a model from (a local copy with usable file links if the published one needs it)."""
+    entry = models.MODELS[key]
+    repo = entry.get("relative_files_in")
+    if not repo:
+        return entry["config"]
+    from huggingface_hub import hf_hub_download
+
+    published = Path(hf_hub_download(repo_id=repo, filename="config.yaml"))  # a few KB; the weights come later
+    mine = get_settings().data_dir / "models" / f"{key}.yaml"
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(point_config_at_repo(published.read_text(), repo))
+    return str(mine)
 
 
 def _load_model(key: str):

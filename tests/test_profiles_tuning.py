@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -220,20 +222,32 @@ def test_language_choices_follow_the_model(monkeypatch):
     assert models.active_key() == "multilingual"
 
 
-def test_multilingual_model_is_fetched_as_a_folder_so_relative_paths_resolve(monkeypatch, tmp_path):
+def test_bare_file_names_in_a_model_config_become_hub_links():
+    text = ("weights_path: model.safetensors\nweights_path_without_voice_cloning: model.safetensors\n"
+            "default_temperature: 0.3\nflow_lm:\n  lookup_table:\n    tokenizer_path: tokenizer.model\n"
+            "mimi:\n  weights_path: hf://other/repo/mimi.safetensors\n  note: keep.me\n")
+    fixed = tts.point_config_at_repo(text, "me/model")
+    assert "weights_path: hf://me/model/model.safetensors" in fixed
+    assert "weights_path_without_voice_cloning: hf://me/model/model.safetensors" in fixed
+    assert "tokenizer_path: hf://me/model/tokenizer.model" in fixed
+    assert "weights_path: hf://other/repo/mimi.safetensors" in fixed and "note: keep.me" in fixed
+
+
+def test_multilingual_config_is_rewritten_and_the_others_loaded_directly(monkeypatch, tmp_path):
     import sys
     import types
 
+    published = tmp_path / "published.yaml"
+    published.write_text("weights_path: model.safetensors\ntokenizer_path: tokenizer.model\n")
     asked = {}
 
-    def fake_download(repo_id, allow_patterns):
-        asked.update(repo=repo_id, files=allow_patterns)
-        return str(tmp_path / "snap")
+    def fake_download(repo_id, filename):
+        asked.update(repo=repo_id, filename=filename)
+        return str(published)
 
-    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_download))
-    config = tts._model_config("multilingual")
-    assert config == str(tmp_path / "snap" / "config.yaml")
-    assert asked["repo"] == "Thanushttk/pocket-tts-multilingual" and "model.safetensors" in asked["files"]
-    assert not any("samples" in f for f in asked["files"])
-    assert tts._model_config("hindi").startswith("hf://saryps-labs/")  # absolute paths: loaded straight from the hub
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=fake_download))
+    path = tts._model_config("multilingual")
+    assert asked == {"repo": "Thanushttk/pocket-tts-multilingual", "filename": "config.yaml"}
+    assert "hf://Thanushttk/pocket-tts-multilingual/model.safetensors" in Path(path).read_text()
+    assert tts._model_config("hindi").startswith("hf://saryps-labs/")  # already has full links
     assert tts._model_config("english") is None
