@@ -23,6 +23,7 @@ import similarity
 from audio import SILENCE_RMS, float_to_wav, normalize_wav, reduce_noise, to_dbfs, trim_wav, wav_info
 from config import get_settings
 from errors import AppError
+from quality import check as check_quality
 from quality import trim_silence
 
 log = logging.getLogger(__name__)
@@ -185,16 +186,17 @@ def variation_choices(group: str, voice: str | None = None) -> list[tuple[str, d
 MATCH_TRIALS = [(temp, steps) for temp in (0.2, 0.4, 0.7) for steps in (1, 3)]
 
 
-def closest_settings(text: str, name: str, runs: int = 2, on_progress=lambda done, total: None) -> list[dict]:
+def closest_settings(text: str, name: str, runs: int = 2, on_progress=lambda done, total: None,
+                     refine: bool = False) -> list[dict]:
     """Try several settings and rank them by how well they match the voice's original recording, best first.
 
     Each setting is spoken `runs` times because every take sounds a little different; the score is the average.
     Speed is left as the user chose it, and noise cleanup is off because it moves away from the recording.
+    refine: after the first round, also try settings just beside the best one (a finer search, a little slower).
     """
-    original = reference_wav(name)
-    if not original:
+    target = voiceprint(name)
+    if target is None:
         raise AppError("no_profile", "The original recording of this voice isn't stored, so it can't be compared.")
-    target = similarity.profile(original)
     base = {**get_tuning(name), "pitch": 0.0, "clean": 0}
 
     def judge(tuning: dict, clips: list[bytes]) -> dict:
@@ -205,14 +207,25 @@ def closest_settings(text: str, name: str, runs: int = 2, on_progress=lambda don
                 "high": max(m["score"] for m in matches), "wav": clips[typical], "match": matches[typical],
                 "clips": clips, "semitones": [m["semitones"] for m in matches if m["semitones"] is not None]}
 
-    results, total = [], len(MATCH_TRIALS) * runs
-    for i, (temp, steps) in enumerate(MATCH_TRIALS):
+    results, done = [], 0
+    total = (len(MATCH_TRIALS) + (2 if refine else 0)) * runs
+
+    def trial(temp: float, steps: int) -> None:
+        nonlocal done
         tuning = clean_tuning({**base, "temp": temp, "steps": steps})
         clips = []
-        for run in range(runs):
+        for _ in range(runs):
             clips.append(synthesize(text, profile=name, tuning=tuning)[0])
-            on_progress(i * runs + run + 1, total)
+            done += 1
+            on_progress(done, total)
         results.append(judge(tuning, clips))
+
+    for temp, steps in MATCH_TRIALS:
+        trial(temp, steps)
+    if refine:  # one step each side of the best expression, at the best quality
+        leader = max(results, key=lambda r: r["score"])["tuning"]
+        for temp in (leader["temp"] - 0.1, leader["temp"] + 0.1):
+            trial(round(min(max(temp, 0.05), 1.5), 2), leader["steps"])
     results.sort(key=lambda r: -r["score"])
     best = results[0]
     if best["semitones"]:  # if the best one is consistently too high or low, see whether correcting that helps
@@ -354,9 +367,11 @@ def build_profile(wav_bytes: bytes, name: str = "default", make_active: bool = T
         shutil.rmtree(d / "fillers", ignore_errors=True)  # phrases made with the previous recording
         os.chmod(prof, 0o600)
         _states[name] = (prof.stat().st_mtime, state)
+    facts = save_voiceprint(name, wav_bytes)  # replacing a voice replaces its voiceprint too
     if make_active:
         set_active(name)
-    return {"name": name, **details, "voice_state_s": last_timings["voice_state_s"]}
+    return {"name": name, **details, "voice_state_s": last_timings["voice_state_s"],
+            "quality": facts and facts["quality"], "ceiling": facts and facts["ceiling"]}
 
 
 def _load_state(name: str):
@@ -384,6 +399,69 @@ def reference_wav(name: str) -> bytes | None:
         return _paths(slug(name))[1].read_bytes()
     except OSError:
         return None
+
+
+# ---------------------------------------------------------------- voiceprint
+# What was measured about the original recording when the voice was built. Every AI version is scored against
+# this stored measurement, so the recording is analysed once and the numbers stay with the voice.
+def _voiceprint_file(name: str):
+    return _paths(slug(name))[0] / "voiceprint.json"
+
+
+def _read_voiceprint_file(name: str) -> dict:
+    try:
+        data = json.loads(_voiceprint_file(name).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and isinstance(data.get("print"), dict) else {}
+
+
+def _write_voiceprint_file(name: str, data: dict) -> None:
+    path = _voiceprint_file(name)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def save_voiceprint(name: str, wav: bytes) -> dict | None:
+    """Measure the recording a voice was built from and keep the result. None if it can't be measured."""
+    try:
+        data = {"print": similarity.to_json(similarity.profile(wav)), "quality": check_quality(wav)["score"],
+                "ceiling": similarity.own_score(wav), "measured": time.time(), "best": None}
+        _write_voiceprint_file(name, data)
+        return data
+    except Exception as e:  # a voice must still be created if its measurement fails
+        log.warning("Could not store a voiceprint for %s: %s", name, e)
+        return None
+
+
+def voice_facts(name: str) -> dict | None:
+    """The stored facts about a voice's recording: print, quality, ceiling, best match so far.
+
+    Voices made before voiceprints existed are measured the first time they are asked for.
+    """
+    data = _read_voiceprint_file(name)
+    if not data:
+        recording = reference_wav(name)
+        data = save_voiceprint(name, recording) if recording else None
+    return data or None
+
+
+def voiceprint(name: str) -> dict | None:
+    facts = voice_facts(name)
+    return similarity.from_json(facts["print"]) if facts else None
+
+
+def record_match(name: str, score: int, tuning: dict) -> None:
+    """Remember the best match score reached with the settings the user kept for this voice."""
+    data = _read_voiceprint_file(name)
+    if data:
+        data["best"] = {"score": int(score), "tuning": clean_tuning(tuning), "at": time.time()}
+        try:
+            _write_voiceprint_file(name, data)
+        except OSError as e:
+            log.warning("Could not remember the match for %s: %s", name, e)
 
 
 def delete_profile(name: str | None = None) -> None:

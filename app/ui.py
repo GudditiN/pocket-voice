@@ -36,6 +36,36 @@ footer, [data-testid="stDecoration"] { visibility: hidden; }
 [data-testid="stChatMessage"] { background: rgba(127,127,127,.07); border-radius: 14px; padding: .8rem 1rem; }
 [data-testid="stSidebar"] .pv-brand { font-weight: 700; font-size: 1.15rem; margin-bottom: .2rem; }
 .stButton > button[kind="primary"] { border-radius: 10px; font-weight: 600; }
+.stButton > button { border-radius: 10px; transition: transform .12s ease, box-shadow .12s ease; }
+.stButton > button:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(79,70,229,.25); }
+.pv-steps { display: flex; gap: .5rem; margin: .2rem 0 1.2rem 0; flex-wrap: wrap; }
+.pv-step { flex: 1; min-width: 150px; padding: .6rem .9rem; border-radius: 12px; font-size: .92rem;
+  border: 1px solid rgba(127,127,127,.25); background: rgba(127,127,127,.07); }
+.pv-step b { display: inline-block; width: 1.5rem; height: 1.5rem; line-height: 1.5rem; text-align: center;
+  border-radius: 50%; margin-right: .5rem; background: rgba(127,127,127,.25); font-size: .8rem; }
+.pv-step.done { border-color: rgba(34,197,94,.55); background: rgba(34,197,94,.10); }
+.pv-step.done b { background: #22c55e; color: #fff; }
+.pv-step.now { border-color: #4f46e5; background: rgba(79,70,229,.14); font-weight: 600; }
+.pv-step.now b { background: #4f46e5; color: #fff; }
+.pv-card { display: flex; gap: 1rem; align-items: center; padding: .9rem 1.1rem; border-radius: 16px;
+  border: 1px solid rgba(127,127,127,.25); background: rgba(127,127,127,.06); margin-bottom: .2rem; }
+.pv-card.default { border-color: #4f46e5; background: linear-gradient(135deg, rgba(79,70,229,.14), rgba(20,184,166,.08)); }
+.pv-avatar { width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 1.4rem; font-weight: 700; color: #fff; flex: none;
+  background: linear-gradient(135deg, #4f46e5, #14b8a6); }
+.pv-card h4 { margin: 0; font-size: 1.1rem; }
+.pv-card small { opacity: .75; }
+.pv-ring { text-align: center; }
+.pv-ring svg { display: block; margin: 0 auto; }
+.pv-ring .cap { font-size: .85rem; opacity: .8; margin-top: .2rem; }
+.pv-bar { height: 10px; border-radius: 6px; background: rgba(127,127,127,.2); overflow: hidden; margin: .15rem 0 .5rem 0; }
+.pv-bar > div { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #4f46e5, #14b8a6); }
+.pv-label { font-size: .85rem; opacity: .85; display: flex; justify-content: space-between; }
+.pv-tile { padding: .8rem 1rem; border-radius: 14px; border: 1px solid rgba(127,127,127,.25);
+  background: rgba(127,127,127,.06); height: 100%; }
+.pv-tile.best { border-color: #22c55e; background: rgba(34,197,94,.10); }
+.pv-tile h5 { margin: 0 0 .3rem 0; font-size: 1rem; }
+.pv-read { font-size: 1.25rem; line-height: 1.7; margin: 0; }
 </style>
 """
 
@@ -116,3 +146,73 @@ def setup_page(title: str, icon: str) -> None:
         st.sidebar.warning("🌐 Shared through a public link" + (" · admin" if st.session_state.get("admin") else ""))
     if store.last_error():
         st.sidebar.warning("Analytics storage unavailable; live features still work.")
+
+
+def _tone(score: float) -> str:
+    return "#22c55e" if score >= 80 else "#4f46e5" if score >= 60 else "#f59e0b" if score >= 40 else "#ef4444"
+
+
+def ring(score: float | None, caption: str, size: int = 120) -> None:
+    """A circular score dial from 0 to 100."""
+    if score is None:
+        st.markdown(f"<div class='pv-ring'><div class='cap'>{html.escape(caption)}<br>not measured yet</div></div>",
+                    unsafe_allow_html=True)
+        return
+    radius = size / 2 - 10
+    circ = 2 * 3.14159265 * radius
+    fill = circ * max(0, min(score, 100)) / 100
+    st.markdown(
+        f"<div class='pv-ring'><svg width='{size}' height='{size}' viewBox='0 0 {size} {size}' role='img' "
+        f"aria-label='{html.escape(caption)} {score:.0f} out of 100'>"
+        f"<circle cx='{size / 2}' cy='{size / 2}' r='{radius}' fill='none' stroke='rgba(127,127,127,.25)' "
+        f"stroke-width='9'/><circle cx='{size / 2}' cy='{size / 2}' r='{radius}' fill='none' "
+        f"stroke='{_tone(score)}' stroke-width='9' stroke-linecap='round' stroke-dasharray='{fill:.1f} {circ:.1f}' "
+        f"transform='rotate(-90 {size / 2} {size / 2})'/>"
+        f"<text x='50%' y='52%' text-anchor='middle' dominant-baseline='middle' fill='currentColor' "
+        f"font-size='{size * 0.28:.0f}' font-weight='700'>{score:.0f}</text></svg>"
+        f"<div class='cap'>{html.escape(caption)}</div></div>", unsafe_allow_html=True)
+
+
+def meter(label: str, value: float | None, note: str = "") -> None:
+    """A labelled 0-100 bar."""
+    shown = "n/a" if value is None else f"{value:.0f}"
+    width = 0 if value is None else max(0, min(value, 100))
+    st.markdown(f"<div class='pv-label'><span>{html.escape(label)}</span><span>{shown}{html.escape(note)}</span></div>"
+                f"<div class='pv-bar'><div style='width:{width}%'></div></div>", unsafe_allow_html=True)
+
+
+def stepper(steps: list[str], current: int) -> None:
+    """Numbered steps; those before `current` (0-based) are ticked."""
+    cells = []
+    for i, text in enumerate(steps):
+        kind = "done" if i < current else "now" if i == current else ""
+        mark = "✓" if i < current else str(i + 1)
+        cells.append(f"<div class='pv-step {kind}'><b>{mark}</b>{html.escape(text)}</div>")
+    st.markdown(f"<div class='pv-steps'>{''.join(cells)}</div>", unsafe_allow_html=True)
+
+
+def voice_card(name: str, subtitle: str, is_default: bool, chips_html: str = "") -> None:
+    st.markdown(
+        f"<div class='pv-card{' default' if is_default else ''}'><div class='pv-avatar'>"
+        f"{html.escape(name[:1].upper())}</div><div><h4>{html.escape(name)}"
+        f"{' · ⭐ default' if is_default else ''}</h4><small>{html.escape(subtitle)}</small>"
+        f"<div style='margin-top:.35rem'>{chips_html}</div></div></div>", unsafe_allow_html=True)
+
+
+def spectrum_chart(original: dict, versions: list[tuple[str, dict]]) -> None:
+    """The sound colour of the original and of AI versions, drawn on top of each other."""
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    fig.add_scatter(x=original["band_hz"], y=original["shape"], name="Original", mode="lines",
+                    line=dict(color="#111827", width=3))
+    palette = ["#4f46e5", "#14b8a6", "#f59e0b", "#ef4444"]
+    for (label, voiceprint), color in zip(versions, palette):
+        fig.add_scatter(x=voiceprint["band_hz"], y=voiceprint["shape"], name=label, mode="lines",
+                        line=dict(color=color, width=2, dash="dot"))
+    fig.update_layout(height=260, margin=dict(l=10, r=10, t=10, b=10), hovermode="x unified",
+                      xaxis=dict(title="Pitch of sound (Hz)", type="log", gridcolor="rgba(127,127,127,.2)"),
+                      yaxis=dict(title="Strength", gridcolor="rgba(127,127,127,.2)", zeroline=False),
+                      legend=dict(orientation="h", y=1.15), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})

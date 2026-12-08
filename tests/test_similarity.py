@@ -112,3 +112,40 @@ def test_closest_settings_corrects_a_steady_pitch_difference(monkeypatch):
 def test_closest_settings_needs_the_recording():
     with pytest.raises(AppError, match="recording"):
         tts.closest_settings("hi", "missing")
+
+
+def test_voiceprint_is_stored_once_and_reloaded(monkeypatch):
+    make_voice_files(voice(seconds=20.0))
+    calls = []
+    real = similarity.profile
+    monkeypatch.setattr(similarity, "profile", lambda wav: calls.append(1) or real(wav))
+    first = tts.voiceprint("me")  # an older voice: measured the first time
+    measured = len(calls)
+    second = tts.voiceprint("me")  # then read from the file
+    assert len(calls) == measured and set(first) == set(second)
+    assert (tts._paths("me")[0] / "voiceprint.json").exists()
+    facts = tts.voice_facts("me")
+    assert 0 <= facts["quality"] <= 100 and facts["best"] is None
+    assert len(second["shape"]) == len(second["band_hz"]) == similarity.BANDS
+    assert similarity.compare(first, second)["score"] >= 99  # a reloaded print scores like the original
+
+
+def test_best_match_is_remembered_with_the_voice():
+    make_voice_files(voice(seconds=20.0))
+    tts.voice_facts("me")
+    tts.record_match("me", 83, {"temp": 0.4, "steps": 3})
+    best = tts.voice_facts("me")["best"]
+    assert best["score"] == 83 and best["tuning"]["temp"] == 0.4
+
+
+def test_refine_tries_settings_beside_the_best(monkeypatch):
+    make_voice_files(voice())
+    spoken = []
+
+    def fake_speak(text, profile=None, tuning=None):
+        spoken.append(tuning)
+        return voice(seed=len(spoken)), 6.0
+
+    monkeypatch.setattr(tts, "synthesize", fake_speak)
+    tts.closest_settings("hi", "me", runs=1, refine=True)
+    assert len(spoken) == len(tts.MATCH_TRIALS) + 2

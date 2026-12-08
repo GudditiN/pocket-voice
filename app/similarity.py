@@ -71,8 +71,29 @@ def profile(wav: bytes) -> dict:
     loudness = np.log(power @ _filter_bank(rate, nfft).T + 1e-8)
     k = np.arange(1, COEFFS + 1)[:, None]  # skipping coefficient 0 makes the result ignore volume
     cepstrum = loudness @ (np.sqrt(2 / BANDS) * np.cos(np.pi * k * (np.arange(BANDS) + 0.5) / BANDS)).T
+    shape = loudness.mean(axis=0)
     return {"mean": cepstrum.mean(axis=0), "spread": cepstrum.std(axis=0) + 1e-6,
-            "pitch_hz": _pitch(power, rate, frames.shape[1])}
+            "pitch_hz": _pitch(power, rate, frames.shape[1]),
+            "speech_s": round(len(frames) * 0.010, 1),
+            "shape": shape - shape.mean(),  # sound colour per band, volume removed: drawn on the Voice Setup page
+            "band_hz": _band_centres(rate)}
+
+
+def _band_centres(rate: int) -> np.ndarray:
+    def mel(f):
+        return 2595 * np.log10(1 + f / 700)
+
+    edges = 700 * (10 ** (np.linspace(mel(LOW_HZ), mel(min(HIGH_HZ, rate / 2)), BANDS + 2) / 2595) - 1)
+    return edges[1:-1]
+
+
+def to_json(voiceprint: dict) -> dict:
+    """A voiceprint as plain JSON values, to keep with the voice."""
+    return {k: (v.round(4).tolist() if isinstance(v, np.ndarray) else v) for k, v in voiceprint.items()}
+
+
+def from_json(data: dict) -> dict:
+    return {k: (np.asarray(v, dtype=float) if isinstance(v, list) else v) for k, v in data.items()}
 
 
 def compare(original: dict, other: dict) -> dict:
