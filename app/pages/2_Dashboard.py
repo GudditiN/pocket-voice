@@ -229,7 +229,8 @@ def voice_tab(rng_s):
     with st.expander("Recent requests"):
         recent = df.sort_values("ts", ascending=False).head(15)[
             ["time", "id", "status", "error_cat", "asr_ms", "llm_ms", "tts_ms", "total_ms", "in_audio_s", "out_audio_s"]]
-        st.dataframe(recent.round(2), hide_index=True, use_container_width=True)
+        st.dataframe(recent.round({c: 2 for c in recent.select_dtypes("number").columns}), hide_index=True,
+                     use_container_width=True)
     if errs:
         with st.expander("Recent error messages"):
             e = pd.DataFrame(errs).head(10)

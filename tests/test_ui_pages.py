@@ -106,7 +106,8 @@ def test_failed_turn_removes_the_thinking_animation(monkeypatch):
 
 def test_assistant_without_voices_warns():
     at = page(HOME)
-    assert not at.selectbox and any("No voice profile yet" in w.value for w in at.warning)
+    assert not [b for b in at.selectbox if b.label == "🔊 Answer in this voice"]  # no voice to pick
+    assert any("No voice profile yet" in w.value for w in at.warning)
 
 
 def test_voice_page_lists_voices_and_changes_default():
