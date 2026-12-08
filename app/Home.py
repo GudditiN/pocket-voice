@@ -1,6 +1,8 @@
 """Voice assistant: type or speak in one chat box, hear the answer in your voice profile."""
+import time
 import uuid
 
+import plotly.graph_objects as go
 import streamlit as st
 
 import auth
@@ -8,6 +10,7 @@ import cards
 import chat_style
 import pipeline
 import player
+import store
 import tts
 import ui
 from config import get_settings
@@ -17,6 +20,20 @@ chat_style.apply()
 s = get_settings()
 
 ui.hero("🎙️ Voice assistant", "Type a message or tap the mic, and hear the answer in your own voice.")
+
+
+def secs(ms):
+    return "n/a" if ms is None else f"{ms / 1000:.1f} s"
+
+
+today = store.summarize(store.query_requests(time.time() - 86400))
+ui.kpis([
+    ("Asked today", today["total"], f"{today['failed']} failed" if today["failed"] else "all answered", "good"),
+    ("Avg response", secs(today["avg_total_ms"]), "last 24 hours", ""),
+    ("First word", secs(today["avg_first_audio_ms"]), "fast replies", "teal"),
+    ("Voices", len(tts.list_profiles()), "profiles ready" if tts.profile_exists() else "create one first",
+     "" if tts.profile_exists() else "warn"),
+])
 ui.chips([
     ("Voice profile ready", "ok") if tts.profile_exists() else ("No voice profile yet", "warn"),
     ("Groq key set", "ok") if s.groq_api_key else ("Groq key missing", "bad"),
@@ -49,6 +66,20 @@ with st.sidebar:
     st.subheader("Settings")
     if auth.can_manage_voices(s, ss.get("admin", False)):  # visitors on a public link keep the default prompt
         ss["prompt"] = st.text_area("System prompt", ss["prompt"], height=140)
+    timed = [t["ms"] for t in ss["turns"] if t.get("ms")]
+    if timed:
+        st.markdown("**This session**")
+        fig = go.Figure()
+        for key, label, colour in (("asr", "Listen", ui.PALETTE["asr"]), ("llm", "Think", ui.PALETTE["llm"]),
+                                   ("tts", "Speak", ui.PALETTE["tts"])):
+            fig.add_bar(x=list(range(1, len(timed) + 1)), y=[m.get(key, 0) / 1000 for m in timed], name=label,
+                        marker_color=colour)
+        ui.style_figure(fig, 190)
+        fig.update_layout(barmode="stack", hovermode="closest")
+        fig.update_xaxes(title="question", dtick=1)
+        fig.update_yaxes(title="seconds")
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        st.caption(f"{len(timed)} questions · average {sum(m['total'] for m in timed) / len(timed) / 1000:.1f} s")
     if st.button("Clear conversation"):
         ss["history"], ss["turns"] = [], []
         st.rerun()
@@ -151,7 +182,7 @@ def process(audio_bytes=None, text=None):
         status.update(label=timing, state="complete")
         answer_slot.write(result.answer)
         turn = {"id": turn_id, "q": result.question, "a": result.answer, "wav": result.audio_wav, "voice": voice,
-                "timing": timing, "sources": result.sources, "cards": result.cards, "images": result.images}
+                "timing": timing, "ms": dict(result.timings_ms), "sources": result.sources, "cards": result.cards, "images": result.images}
         # In fast mode the reply has already been played piece by piece: the player is for replaying it.
         reply_end(turn, autoplay=not fast)
     ss["history"] += [{"role": "user", "content": result.question},
@@ -159,10 +190,20 @@ def process(audio_bytes=None, text=None):
     ss["turns"].append(turn)
 
 
-if message:
+STARTERS = ["Who is the Prime Minister of India?", "What's the weather in Hyderabad today?",
+            "Tell me today's top news in India.", "Explain how a rainbow forms in two sentences."]
+pending = ss.pop("pending", None)
+if pending:
+    process(text=pending)
+elif message:
     if message.audio is not None:  # a recording wins over any text typed with it
         process(audio_bytes=message.audio.getvalue())
     elif message.text.strip():
         process(text=message.text)
 elif not ss["turns"]:
-    st.info("**Ready.** Type below or tap the 🎙️ button. Your conversation will appear here.")
+    ui.empty_state("🎙️", "Ready when you are", "Type below or tap the mic. Or try one of these:")
+    if voices and s.groq_api_key:
+        for column, text in zip(st.columns(len(STARTERS)), STARTERS):
+            if column.button(text, key=f"starter_{text}", use_container_width=True):
+                ss["pending"] = text
+                st.rerun()

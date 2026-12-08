@@ -65,6 +65,18 @@ footer, [data-testid="stDecoration"] { visibility: hidden; }
   background: rgba(127,127,127,.06); height: 100%; }
 .pv-tile.best { border-color: #22c55e; background: rgba(34,197,94,.10); }
 .pv-tile h5 { margin: 0 0 .3rem 0; font-size: 1rem; }
+.pv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; margin: .3rem 0 1rem 0; }
+.pv-kpi { padding: .85rem 1rem; border-radius: 14px; border: 1px solid rgba(127,127,127,.25);
+  background: rgba(127,127,127,.06); border-top: 4px solid #4f46e5; }
+.pv-kpi.good { border-top-color: #22c55e; } .pv-kpi.warn { border-top-color: #f59e0b; }
+.pv-kpi.bad { border-top-color: #ef4444; } .pv-kpi.teal { border-top-color: #14b8a6; }
+.pv-kpi .k { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; opacity: .7; }
+.pv-kpi .v { font-size: 1.7rem; font-weight: 700; line-height: 1.25; }
+.pv-kpi .n { font-size: .82rem; opacity: .7; }
+.pv-panel-title { font-weight: 600; margin: .2rem 0 0 0; }
+.pv-empty { text-align: center; padding: 2rem 1rem; border-radius: 18px; border: 1.5px dashed rgba(127,127,127,.35);
+  background: rgba(127,127,127,.05); margin: 1rem 0; }
+.pv-empty .big { font-size: 2.6rem; } .pv-empty h3 { margin: .3rem 0; }
 .pv-read { font-size: 1.25rem; line-height: 1.7; margin: 0; }
 </style>
 """
@@ -216,3 +228,37 @@ def spectrum_chart(original: dict, versions: list[tuple[str, dict]]) -> None:
                       legend=dict(orientation="h", y=1.15), paper_bgcolor="rgba(0,0,0,0)",
                       plot_bgcolor="rgba(0,0,0,0)")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
+PALETTE = {"asr": "#4f46e5", "llm": "#f59e0b", "tts": "#14b8a6", "total": "#7c3aed", "ok": "#22c55e", "bad": "#ef4444",
+           "sys": "#4f46e5", "app": "#f59e0b", "up": "#14b8a6", "down": "#7c3aed"}
+
+
+def kpis(items: list[tuple]) -> None:
+    """A row of summary tiles. items: (label, value, note, tone) where tone is '', 'good', 'warn', 'bad' or 'teal'."""
+    cells = "".join(
+        f"<div class='pv-kpi {tone}'><div class='k'>{html.escape(str(label))}</div>"
+        f"<div class='v'>{html.escape(str(value))}</div><div class='n'>{html.escape(str(note))}</div></div>"
+        for label, value, note, tone in (tuple(i) + ("",) * (4 - len(i)) for i in items))
+    st.markdown(f"<div class='pv-kpis'>{cells}</div>", unsafe_allow_html=True)
+
+
+def style_figure(fig, height: int = 280, legend: bool = True):
+    """One look for every chart: transparent background, light grid, legend on top."""
+    fig.update_layout(height=height, margin=dict(l=4, r=4, t=28 if legend else 8, b=4), hovermode="x unified",
+                      showlegend=legend, legend=dict(orientation="h", y=1.12, x=0),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(size=12))
+    fig.update_xaxes(gridcolor="rgba(127,127,127,.15)", zeroline=False)
+    fig.update_yaxes(gridcolor="rgba(127,127,127,.15)", zeroline=False)
+    return fig
+
+
+def panel(title: str, note: str = "") -> None:
+    st.markdown(f"<div class='pv-panel-title'>{html.escape(title)}</div>", unsafe_allow_html=True)
+    if note:
+        st.caption(note)
+
+
+def empty_state(icon: str, title: str, text: str) -> None:
+    st.markdown(f"<div class='pv-empty'><div class='big'>{icon}</div><h3>{html.escape(title)}</h3>"
+                f"<div style='opacity:.75'>{html.escape(text)}</div></div>", unsafe_allow_html=True)

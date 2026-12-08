@@ -13,6 +13,7 @@ from config import get_settings  # noqa: E402
 APP = Path(__file__).resolve().parent.parent / "app"
 HOME = str(APP / "Home.py")
 VOICES = str(APP / "pages" / "1_Voice_Setup.py")
+DASH = str(APP / "pages" / "2_Dashboard.py")
 
 
 @pytest.fixture(autouse=True)
@@ -158,3 +159,27 @@ def test_public_without_password_serves_nothing(monkeypatch):
     add_voice("alpha")
     at = page(HOME)
     assert not at.selectbox and not at.button and any("APP_PASSWORD is not set" in e.value for e in at.error)
+
+
+def test_dashboard_shows_charts_for_recorded_requests():
+    import time
+
+    import store
+
+    store.init()
+    now = time.time()
+    for i, status in enumerate(["success", "success", "failed"]):
+        store.insert_request({"id": f"r{i}", "ts": now - 60 * i, "asr_ms": 400, "llm_ms": 900, "tts_ms": 700,
+                              "total_ms": 2000, "first_audio_ms": 1200, "in_audio_s": 3.0, "out_audio_s": 5.0,
+                              "status": status, "error_cat": None if status == "success" else "llm",
+                              "asr_model": "a", "llm_model": "l", "tts_model": "t",
+                              "prompt_tokens": 10, "completion_tokens": 20})
+    store.log_error("llm", "boom")
+    at = page(DASH)
+    assert not at.exception and at.tabs
+
+
+def test_dashboard_and_assistant_work_with_no_data():
+    add_voice("alpha")
+    assert not page(DASH).exception
+    assert not page(HOME).exception
