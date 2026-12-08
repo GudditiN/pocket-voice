@@ -2,17 +2,96 @@
 
 # 🎙️ Pocket Voice
 
-**A voice assistant that answers in _your own voice_.**
-Speak or type a question → hear the answer in a voice cloned from a short recording of you,
-with a live dashboard showing CPU, memory and latency.
+### An AI voice assistant that answers in *your own voice*
 
-[PocketTTS](https://github.com/kyutai-labs/pocket-tts) · [Groq](https://console.groq.com/docs) · [Streamlit](https://streamlit.io) · psutil · SQLite
+Speak or type → get a live-researched answer → hear it back in a voice cloned from a 20-second recording of you.
+
+<br>
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white&style=for-the-badge)
+![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?logo=streamlit&logoColor=white&style=for-the-badge)
+![PocketTTS](https://img.shields.io/badge/PocketTTS-voice%20cloning-4f46e5?style=for-the-badge)
+![Groq](https://img.shields.io/badge/Groq-ASR%20%2B%20LLM-F55036?style=for-the-badge)
+![Codespaces](https://img.shields.io/badge/GitHub-Codespaces%20ready-181717?logo=github&logoColor=white&style=for-the-badge)
+
+[**Quick start**](#-quick-start-github-codespaces) · [**Voice Studio**](#step-1--record-a-good-sample) · [**Live answers**](#-live-answers-web-search) · [**Dashboard**](#-the-dashboard) · [**Privacy**](#-privacy-and-responsible-use)
 
 </div>
 
-> ⚠️ Use only your **own** voice, or a voice you have **explicit, lawful permission** to use. All speech is **AI-generated**.
->
-> ℹ️ This app **clones** your voice from a short recording (no training). PocketTTS also ships **training / fine-tuning code** for people with a GPU: see [Train or fine-tune](#-train-or-fine-tune-advanced).
+<br>
+
+> [!WARNING]
+> Use only your **own** voice, or a voice you have **explicit, lawful permission** to use. All speech is **AI-generated**.
+
+> [!NOTE]
+> This app **clones** your voice from a short recording. It does not train a model. For GPU fine-tuning, see [Train or fine-tune](#-train-or-fine-tune-advanced).
+
+---
+
+## ✨ Highlights
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🎤 Voice Studio
+Record guided takes, get a quality score, and build several named voices. Rename, set a default, or delete any of them.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧬 Voiceprint &amp; match score
+Your recording is measured once and stored. Every AI version is scored against it, with dials and an overlay chart.
+
+</td>
+<td width="33%" valign="top">
+
+### ✨ Auto-tune
+One click tries 16 settings, ranks them by match, and offers the three closest. Pitch, speed and noise cleanup can be previewed too.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 💬 Talk or type
+Microphone or chat box, spoken replies that start while the answer is still being written.
+
+</td>
+<td valign="top">
+
+### 🔎 Live answers
+News, weather, markets, office holders and web pages, India first, with sources shown on screen.
+
+</td>
+<td valign="top">
+
+### 📊 Built-in dashboard
+CPU, memory, disk, network and the latency of every stage, with no extra tools to install.
+
+</td>
+</tr>
+</table>
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    A([🎤 You speak or type]) --> B[Groq Whisper<br/>speech to text]
+    B --> C[Groq LLM<br/>+ live web tools]
+    C --> D[PocketTTS<br/>your voice profile]
+    D --> E([🔊 You hear the answer])
+    R[(Your recording)] -. measured once .-> V[(Voiceprint)]
+    R -. built once .-> D
+    V -. scores .-> T{{Voice Studio<br/>auto-tune}}
+    T -. best settings .-> D
+```
+
+| Step | Where it runs | Sent outside |
+|---|---|---|
+| Speech to text, answer | Groq (cloud) | Your question (audio or text) |
+| Speaking in your voice | **Your machine** | Nothing |
+| Voiceprint and match score | **Your machine** | Nothing |
 
 ---
 
