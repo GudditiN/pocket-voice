@@ -30,6 +30,9 @@ MODELS: dict[str, dict] = {
         "relative_files_in": "Thanushttk/pocket-tts-multilingual",
         "languages": ["en", "hi", "te", "ta", "mr", "kn", "ml"],
         "asr": None,  # Whisper picks the language, or the user chooses one
+        # Its word list is small (4000 pieces), so Indic sentences become many more tokens than English ones, and
+        # pocket-tts skips words in chunks over 50 tokens. Text is cut into pieces of at most this many tokens.
+        "max_tokens": 30,
         "size": "about 420 MB download, once",
         "source": "https://huggingface.co/Thanushttk/pocket-tts-multilingual",
         "license": "CC-BY-4.0",

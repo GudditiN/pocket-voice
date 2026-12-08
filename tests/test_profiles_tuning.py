@@ -250,3 +250,40 @@ def test_multilingual_config_is_rewritten_and_english_is_loaded_directly(monkeyp
     assert asked == {"repo": "Thanushttk/pocket-tts-multilingual", "filename": "config.yaml"}
     assert "hf://Thanushttk/pocket-tts-multilingual/model.safetensors" in Path(path).read_text()
     assert tts._model_config("english") is None
+
+
+def test_long_indic_text_is_cut_into_pieces_within_the_token_budget():
+    def count(text):  # a small word list: every word costs 3 tokens
+        return 3 * len(text.split())
+
+    hindi = ("भारत के प्रधानमंत्री नरेंद्र मोदी हैं, और वे दिल्ली में रहते हैं। आज मौसम बहुत अच्छा है और हम सब बाहर "
+             "घूमने जा रहे हैं क्योंकि छुट्टी का दिन है।")
+    pieces = tts.split_for_model(hindi, count, budget=30)
+    assert all(count(p) <= 30 for p in pieces) and len(pieces) >= 3
+    assert "।" not in " ".join(pieces)  # the danda became a full stop, which the library recognises
+    original_words = hindi.replace("।", " ").replace(",", " ").split()
+    assert [w.strip(".,") for w in " ".join(pieces).split()] == original_words  # nothing lost or reordered
+    assert tts.split_for_model("Hello there. How are you?", count, 30) == ["Hello there.", "How are you?"]
+
+
+def test_the_multilingual_model_speaks_pieces_and_english_is_untouched(monkeypatch):
+    import models
+
+    calls = []
+
+    class Model:
+        sample_rate = 24000
+
+        def generate_audio_stream(self, state, text, **kw):
+            calls.append((text, kw))
+            yield np.ones(100, dtype=np.float32)
+
+    long = " ".join(["शब्द"] * 40) + "।"
+    models.set_active_key("multilingual")
+    out = list(tts._spoken_chunks(Model(), None, long))
+    assert len(calls) > 1 and all(kw == {"max_tokens": 30} for _, kw in calls)
+    assert len(out) == 2 * len(calls) - 1  # a short pause between pieces
+    calls.clear()
+    models.set_active_key("english")
+    list(tts._spoken_chunks(Model(), None, long))
+    assert calls == [(long, {})]

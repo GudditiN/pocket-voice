@@ -128,6 +128,63 @@ def _load_model(key: str):
     return model
 
 
+def _token_counter(model):
+    """A function that says how many tokens a text is, using the model's own tokenizer (words x 3 if unavailable)."""
+    def count(text: str) -> int:
+        try:
+            return int(model.flow_lm.conditioner.prepare(text).shape[1])
+        except Exception:
+            return 3 * len(text.split())
+
+    return count
+
+
+def _pack(units: list[str], count, budget: int) -> list[str]:
+    """Join neighbouring units into pieces that stay within the token budget."""
+    pieces, current = [], ""
+    for unit in units:
+        trial = f"{current} {unit}".strip()
+        if current and count(trial) > budget:
+            pieces.append(current)
+            current = unit
+        else:
+            current = trial
+    return pieces + ([current] if current else [])
+
+
+def split_for_model(text: str, count, budget: int) -> list[str]:
+    """Cut text into short pieces a small-vocabulary model speaks completely.
+
+    Hindi's danda (।) becomes a full stop, because pocket-tts only recognises . ! ? as sentence ends. Sentences that
+    are too long are cut at commas, then between words, so no piece goes over the token budget.
+    """
+    text = " ".join(text.replace("।", ".").replace("॥", ".").split())
+    pieces = []
+    for sentence in re.split(r"(?<=[.!?…])\s+", text):
+        if not sentence:
+            continue
+        if count(sentence) <= budget:
+            pieces.append(sentence)
+            continue
+        clauses = [c for c in re.split(r"(?<=[,;:])\s+", sentence) if c]
+        for clause in _pack(clauses, count, budget):
+            pieces += [clause] if count(clause) <= budget else _pack(clause.split(), count, budget)
+    return pieces
+
+
+def _spoken_chunks(model, state, text: str):
+    """The model's audio for a text, piece by piece. Models that need short pieces get them; English is untouched."""
+    budget = models.current().get("max_tokens")
+    if not budget:
+        yield from model.generate_audio_stream(state, text)
+        return
+    pieces = split_for_model(text, _token_counter(model), budget)
+    for n, piece in enumerate(pieces):
+        if n:  # a short breath between pieces, so they don't run together
+            yield np.zeros(int(model.sample_rate * 0.08), dtype=np.float32)
+        yield from model.generate_audio_stream(state, piece, max_tokens=budget)
+
+
 def _get_model():
     global _model, _model_key
     if _model is None:
@@ -607,7 +664,7 @@ def synthesize_stream(text: str, profile: str | None = None, tuning: dict | None
         shaping = effects.active(t)  # effects need the whole sentence: pieces processed alone would click
         held, size, wanted = [], 0, float("inf") if shaping else first_chunk_s * rate
         try:
-            for piece in model.generate_audio_stream(state, text[:MAX_TEXT_CHARS]):
+            for piece in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS]):
                 samples = np.asarray(piece.detach().cpu().numpy() if hasattr(piece, "detach") else piece,
                                      dtype=np.float32).reshape(-1)
                 held.append(samples)
@@ -693,7 +750,12 @@ def synthesize(text: str, profile: str | None = None, tuning: dict | None = None
         model.sampler_decode_steps = t["steps"]
         model.eos_threshold = t["eos_threshold"]
         try:
-            audio = model.generate_audio(state, text[:MAX_TEXT_CHARS])
+            if models.current().get("max_tokens"):
+                audio = [np.asarray(c.detach().cpu().numpy() if hasattr(c, "detach") else c, dtype=np.float32).reshape(-1)
+                         for c in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS])]
+                audio = np.concatenate(audio)
+            else:
+                audio = model.generate_audio(state, text[:MAX_TEXT_CHARS])
         except Exception as e:
             raise AppError("tts", f"Speech generation failed: {e}") from e
         samples = np.asarray(audio.detach().cpu().numpy() if hasattr(audio, "detach") else audio, dtype=np.float32).reshape(-1)
