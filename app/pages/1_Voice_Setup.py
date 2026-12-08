@@ -375,7 +375,13 @@ if profiles:
         with b_col:
             ui.ring(facts["best"]["score"] if facts.get("best") else None, "your match", size=90)
         pitch = facts["print"].get("pitch_hz")
-        p_col.metric("Voice pitch", f"{pitch:.0f} Hz" if pitch else "n/a")
+        kind = similarity.voice_type(pitch)
+        p_col.metric("Voice pitch", f"{pitch:.0f} Hz" if pitch else "n/a",
+                     {"higher": "higher voice", "middle": "mid-range voice", "lower": "lower voice"}.get(kind),
+                     delta_color="off")
+        if kind == "higher":
+            st.caption("Higher voice detected: matches are scored on a stricter scale, because higher voices sound "
+                       "more alike to this measure. Pitch can be corrected by up to ±6 semitones.")
         st.caption("**Best possible** is how one half of your recording scores against the other half, so an AI "
                    "version near it is about as close as this score can tell.")
     else:
@@ -405,7 +411,7 @@ if profiles:
             **saved,
             "temp": left.slider("Expression", 0.05, 1.5, float(saved["temp"]), 0.05),
             "steps": left.slider("Quality steps (higher is slower)", 1, 8, saved["steps"]),
-            "pitch": right.slider("Pitch (lower ← → higher)", -4.0, 4.0, float(saved["pitch"]), 0.5),
+            "pitch": right.slider("Pitch (lower ← → higher)", -6.0, 6.0, float(saved["pitch"]), 0.5),
             "speed": right.slider("Speed", 0.75, 1.3, float(saved["speed"]), 0.01),
             "clean": effects.CLEAN_LEVELS.index(right.select_slider(
                 "Noise cleanup", options=effects.CLEAN_LEVELS, value=effects.CLEAN_LEVELS[saved["clean"]])),

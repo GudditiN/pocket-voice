@@ -149,3 +149,15 @@ def test_refine_tries_settings_beside_the_best(monkeypatch):
     monkeypatch.setattr(tts, "synthesize", fake_speak)
     tts.closest_settings("hi", "me", runs=1, refine=True)
     assert len(spoken) == len(tts.MATCH_TRIALS) + 2
+
+
+def test_higher_voices_are_scored_more_strictly_for_the_same_difference():
+    def fake(pitch):
+        return {"mean": np.zeros(20), "spread": np.ones(20), "pitch_hz": pitch}
+
+    other = {"mean": np.full(20, 0.5), "spread": np.ones(20), "pitch_hz": 200.0}
+    high = similarity.compare(fake(200.0), other)
+    low = similarity.compare(fake(120.0), {**other, "pitch_hz": 120.0})
+    assert high["tone"] < low["tone"]
+    assert similarity.voice_type(200) == "higher" and similarity.voice_type(120) == "lower"
+    assert similarity.voice_type(145) == "middle" and similarity.voice_type(None) == "unknown"

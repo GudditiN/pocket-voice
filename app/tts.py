@@ -38,7 +38,7 @@ MAX_TEXT_CHARS = 800
 # They are plain attributes on the model that are read at generation time, so changing them needs no reload.
 # pitch (semitones), speed and clean (noise cleanup 0-3) shape the finished audio: see effects.py
 DEFAULT_TUNING = {"temp": 0.3, "steps": 1, "eos_threshold": -4.0, **effects.NEUTRAL}
-_LIMITS = {"temp": (0.05, 1.5), "steps": (1, 8), "eos_threshold": (-10.0, 5.0), "pitch": (-4.0, 4.0),
+_LIMITS = {"temp": (0.05, 1.5), "steps": (1, 8), "eos_threshold": (-10.0, 5.0), "pitch": (-6.0, 6.0),
            "speed": (0.75, 1.3), "clean": (0, 3)}
 
 _lock = threading.Lock()  # PocketTTS is not assumed thread-safe: one synthesis at a time

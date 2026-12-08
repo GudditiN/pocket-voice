@@ -18,6 +18,11 @@ LOW_HZ, HIGH_HZ = 80, 5000  # above this, microphones and hiss differ more than 
 MIN_SPEECH_S = 1.0
 # measured difference -> points (interpolated)
 TONE_SCALE = ([0.20, 0.30, 0.45, 0.60, 0.85, 1.30], [100, 88, 65, 45, 20, 0])
+# Higher voices (typically women and children) sound more alike to this measure: with computer-made voices, a
+# different woman differed by about 0.5 where a different man differed by about 0.9, and the same voice by 0.13.
+# So for them the same difference counts for more.
+HIGH_TONE_SCALE = ([0.15, 0.25, 0.35, 0.50, 0.70, 1.00], [100, 88, 65, 45, 20, 0])
+HIGH_VOICE_HZ = 160  # typical pitch above this: scored on the stricter scale
 PITCH_SCALE = ([0.5, 1.0, 2.0, 3.0, 5.0, 8.0], [100, 90, 70, 45, 15, 0])  # difference in semitones
 TONE_SHARE = 0.7
 
@@ -99,7 +104,8 @@ def from_json(data: dict) -> dict:
 def compare(original: dict, other: dict) -> dict:
     """Score `other` against `original` (both from profile()). Returns 0-100 points and the pitch difference."""
     gap = float(np.sqrt(np.mean((original["mean"] - other["mean"]) ** 2 / (original["spread"] * other["spread"]))))
-    tone = float(np.interp(gap, *TONE_SCALE))
+    high = (original.get("pitch_hz") or 0) >= HIGH_VOICE_HZ
+    tone = float(np.interp(gap, *(HIGH_TONE_SCALE if high else TONE_SCALE)))
     semitones, pitch = None, None
     if original["pitch_hz"] and other["pitch_hz"]:
         semitones = float(12 * np.log2(other["pitch_hz"] / original["pitch_hz"]))
@@ -109,6 +115,13 @@ def compare(original: dict, other: dict) -> dict:
                else "Different")
     return {"score": round(score), "verdict": verdict, "tone": round(tone),
             "pitch": None if pitch is None else round(pitch), "semitones": semitones}
+
+
+def voice_type(pitch_hz: float | None) -> str:
+    """A plain label for the typical pitch of a voice, used to pick the scoring scale and to tell the user."""
+    if not pitch_hz:
+        return "unknown"
+    return "higher" if pitch_hz >= HIGH_VOICE_HZ else "lower" if pitch_hz < 135 else "middle"
 
 
 def own_score(wav: bytes) -> int | None:
