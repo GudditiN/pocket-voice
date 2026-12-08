@@ -197,6 +197,8 @@ def process(audio_bytes=None, text=None):
 
 STARTERS = ["Who is the Prime Minister of India?", "What's the weather in Hyderabad today?",
             "Tell me today's top news in India.", "Explain how a rainbow forms in two sentences."]
+if models.speaks("hi"):  # the multilingual model: offer Hindi and mixed questions too
+    STARTERS = STARTERS[:2] + ["भारत के प्रधानमंत्री कौन हैं?", "आज हैदराबाद का मौसम कैसा है?"]
 pending = ss.pop("pending", None)
 if pending:
     process(text=pending)
