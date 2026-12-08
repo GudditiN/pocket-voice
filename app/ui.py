@@ -109,6 +109,30 @@ def flow(steps: list[str]) -> None:
     st.markdown(f"<div class='pv-flow'>{body}</div>", unsafe_allow_html=True)
 
 
+def _signature() -> tuple:
+    """A cheap fingerprint of everything other pages show: model, language, voices, default and tuning."""
+    voices = tts.list_profiles()
+
+    def tuned_at(name: str) -> float:
+        try:
+            return tts._tuning_file(name).stat().st_mtime
+        except OSError:  # not tuned, or removed a moment ago
+            return 0.0
+
+    tuned = tuple((p["name"], tuned_at(p["name"])) for p in voices)
+    return (models.signature(), tts.active_profile(), tuple((p["name"], p["created"]) for p in voices), tuned)
+
+
+@st.fragment(run_every=4)
+def _watch() -> None:
+    """Runs in the background every few seconds. If something changed (on another page or in another tab), refresh
+    this page by itself, so nobody has to reload it by hand."""
+    current = _signature()
+    if current != st.session_state.get("_seen_signature", current):
+        st.session_state["_seen_signature"] = current
+        st.rerun()
+
+
 _throttle = auth.Throttle()
 
 
@@ -153,6 +177,8 @@ def setup_page(title: str, icon: str) -> None:
         _password_form("Password", "login_form", ("user", "admin"))
         st.stop()
     _boot()
+    st.session_state["_seen_signature"] = _signature()  # what this page is showing right now
+    _watch()
     st.sidebar.markdown("<div class='pv-brand'>🎙️ Pocket Voice</div>", unsafe_allow_html=True)
     st.sidebar.caption("Speech is **AI-generated** in a voice profile made from a recording you provided.")
     if s.exposed:

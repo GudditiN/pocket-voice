@@ -184,3 +184,25 @@ def test_dashboard_and_assistant_work_with_no_data():
     add_voice("alpha")
     assert not page(DASH).exception
     assert not page(HOME).exception
+
+
+def test_open_pages_notice_a_change_made_elsewhere(monkeypatch):
+    import models
+
+    add_voice("alpha")
+    before = ui._signature()
+    assert ui._signature() == before
+    models.set_active_key("multilingual")
+    assert ui._signature() != before
+    after = ui._signature()
+    add_voice("beta")
+    assert ui._signature() != after
+    changed = ui._signature()
+    tts.save_tuning({"pitch": 1.0}, voice="alpha")
+    assert ui._signature() != changed
+
+
+def test_pages_still_load_with_the_background_watcher():
+    add_voice("alpha")
+    for path in (HOME, VOICES, DASH):
+        assert not page(path).exception

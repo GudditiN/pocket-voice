@@ -200,8 +200,8 @@ def test_switching_models_loads_then_commits(monkeypatch):
 
     monkeypatch.setattr(tts, "_load_model", lambda key: f"model-{key}")
     tts._states["me"] = (0, "old state")
-    tts.switch_model("hindi")
-    assert models.active_key() == "hindi" and tts._model == "model-hindi" and not tts._states
+    tts.switch_model("multilingual")
+    assert models.active_key() == "multilingual" and tts._model == "model-multilingual" and not tts._states
     monkeypatch.setattr(tts, "_model", None)
 
 
@@ -215,8 +215,8 @@ def test_language_choices_follow_the_model(monkeypatch):
     assert models.asr_language() == "hi"
     models.set_asr_language("auto")
     assert models.asr_language() is None
-    models.set_active_key("hindi")
-    assert models.asr_language() == "hi" and "Hindi" in models.reply_rule()
+    models._write("model.txt", "hindi")  # a model that was removed: the app falls back to English
+    assert models.active_key() == "english"
     monkeypatch.setenv("POCKET_MODEL", "multilingual")
     models._file("model.txt").unlink()
     assert models.active_key() == "multilingual"
@@ -233,7 +233,7 @@ def test_bare_file_names_in_a_model_config_become_hub_links():
     assert "weights_path: hf://other/repo/mimi.safetensors" in fixed and "note: keep.me" in fixed
 
 
-def test_multilingual_config_is_rewritten_and_the_others_loaded_directly(monkeypatch, tmp_path):
+def test_multilingual_config_is_rewritten_and_english_is_loaded_directly(monkeypatch, tmp_path):
     import sys
     import types
 
@@ -249,5 +249,4 @@ def test_multilingual_config_is_rewritten_and_the_others_loaded_directly(monkeyp
     path = tts._model_config("multilingual")
     assert asked == {"repo": "Thanushttk/pocket-tts-multilingual", "filename": "config.yaml"}
     assert "hf://Thanushttk/pocket-tts-multilingual/model.safetensors" in Path(path).read_text()
-    assert tts._model_config("hindi").startswith("hf://saryps-labs/")  # already has full links
     assert tts._model_config("english") is None

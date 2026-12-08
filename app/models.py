@@ -36,17 +36,6 @@ MODELS: dict[str, dict] = {
         "note": "One model for seven languages, and sentences that mix English with them. An early community "
                 "fine-tune: listen before you rely on it.",
     },
-    "hindi": {
-        "label": "Hindi only · saryps-labs (community, experimental)",
-        "config": "hf://saryps-labs/pocket-tts-hindi/config.yaml",
-        "languages": ["hi"],
-        "asr": "hi",
-        "size": "about 220–410 MB download, once",
-        "source": "https://huggingface.co/saryps-labs/pocket-tts-hindi",
-        "license": "CC-BY-4.0",
-        "note": "Smaller and Hindi-only. A v0.1 research release that may need a newer pocket-tts than this app "
-                "installs: if it fails to load, your previous model stays active.",
-    },
 }
 
 LANGUAGE_NAMES = {"en": "English", "hi": "Hindi (हिन्दी)", "te": "Telugu (తెలుగు)", "ta": "Tamil (தமிழ்)",
@@ -104,6 +93,11 @@ def set_active_key(key: str) -> None:
     _file("asr_language.txt").unlink(missing_ok=True)  # the old choice may not exist in the new model
 
 
+def signature() -> tuple:
+    """Changes whenever the model or the language choice changes, so open pages know to refresh."""
+    return (active_key(), _read("asr_language.txt"))
+
+
 def current() -> dict:
     return {"key": active_key(), **MODELS[active_key()]}
 
@@ -132,9 +126,6 @@ def reply_rule() -> str:
     languages = current()["languages"]
     if languages == ["en"]:
         return ""
-    if languages == ["hi"]:
-        return ("Always answer in Hindi, written in Devanagari script. Keep sentences short and simple, and write "
-                "numbers and abbreviations the way they are spoken.")
     names = ", ".join(LANGUAGE_NAMES[c].split(" (")[0] for c in languages)
     return (f"Answer in the language the user spoke or wrote, if it is one of: {names}. Use that language's own "
             "script (for example Devanagari for Hindi). Mixing English words into Hindi is fine. Keep sentences "
