@@ -143,3 +143,23 @@ def test_speech_uses_the_voice_choice(monkeypatch):
     tts.save_tuning({"speed": 1.25}, voice="a")
     assert tts.synthesize("hi", profile="a")[1] == pytest.approx(0.8, abs=0.01)
     assert tts._filler_path("a", "Okay.") != before  # waiting phrases are remade with the new sound
+
+
+def test_rename_moves_the_voice_and_its_settings():
+    from config import get_settings
+
+    d = get_settings().profiles_dir / "old"
+    d.mkdir(parents=True)
+    (d / "profile.safetensors").write_bytes(b"x")
+    tts.set_active("old")
+    tts.save_tuning({"pitch": 1.0}, voice="old")
+    assert tts.rename_profile("old", "My Voice!") == "my-voice"
+    assert tts.active_profile() == "my-voice" and tts.get_tuning("my-voice")["pitch"] == 1.0
+    assert not (get_settings().profiles_dir / "old").exists()
+    other = get_settings().profiles_dir / "other"
+    other.mkdir()
+    (other / "profile.safetensors").write_bytes(b"x")
+    with pytest.raises(AppError, match="already exists"):
+        tts.rename_profile("other", "my-voice")
+    with pytest.raises(AppError, match="no profile"):
+        tts.rename_profile("ghost", "x")

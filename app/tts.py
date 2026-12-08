@@ -464,6 +464,24 @@ def record_match(name: str, score: int, tuning: dict) -> None:
             log.warning("Could not remember the match for %s: %s", name, e)
 
 
+def rename_profile(old: str, new: str) -> str:
+    """Give a voice a new name (its recording, settings and voiceprint move with it). Returns the saved name."""
+    old, new = slug(old), slug(new)
+    if not profile_exists(old):
+        raise AppError("no_profile", f"There is no profile named {old!r}.")
+    if new == old:
+        return new
+    if _paths(new)[0].exists():
+        raise AppError("bad_audio", f"A voice called {new!r} already exists. Pick another name.")
+    was_active = active_profile() == old
+    with _lock:
+        os.replace(_paths(old)[0], _paths(new)[0])
+        _states.pop(old, None)
+    if was_active:
+        set_active(new)
+    return new
+
+
 def delete_profile(name: str | None = None) -> None:
     """Delete a profile's reference recording and saved voice state (the active one by default)."""
     name = name or active_profile()

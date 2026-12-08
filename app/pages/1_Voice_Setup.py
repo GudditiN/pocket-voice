@@ -61,6 +61,18 @@ else:
                     tts.set_active(name)
                     ss["flash"] = f"'{name}' is now the default voice."
                     st.rerun()
+                with st.popover("✏️ Rename", use_container_width=True):
+                    renamed = st.text_input("New name", name, key=f"rename_to_{name}",
+                                            help="Letters, numbers, - and _.")
+                    if st.button("Save name", key=f"rename_{name}", type="primary"):
+                        try:
+                            saved_as = tts.rename_profile(name, renamed)
+                            ss["flash"] = f"Renamed '{name}' to '{saved_as}'."
+                            if ss.get("compare_voice") == name:
+                                ss["tune_next"] = saved_as
+                            st.rerun()
+                        except AppError as e:
+                            st.error(e.message)
                 with st.popover("🗑 Delete", use_container_width=True):
                     st.write(f"Delete **{name}** and its recording? This cannot be undone.")
                     if st.button("Yes, delete", key=f"delete_{name}", type="primary"):
