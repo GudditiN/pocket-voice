@@ -163,3 +163,58 @@ def test_rename_moves_the_voice_and_its_settings():
         tts.rename_profile("other", "my-voice")
     with pytest.raises(AppError, match="no profile"):
         tts.rename_profile("ghost", "x")
+
+
+def test_voices_keep_one_state_file_per_model(monkeypatch):
+    import models
+
+    d = get_settings().profiles_dir / "me"
+    d.mkdir(parents=True)
+    (d / "reference.wav").write_bytes(b"x")  # only the recording: states are made from it per model
+    assert tts.profile_exists("me") and [p["name"] for p in tts.list_profiles()] == ["me"]
+    assert tts._paths("me")[2].name == "profile.safetensors"
+    models.set_active_key("multilingual")
+    assert tts._paths("me")[2].name == "profile.multilingual.safetensors"
+    (d / "profile.multilingual.safetensors").write_bytes(b"x")
+    assert tts.list_profiles()[0]["has_reference"]
+
+
+def test_switching_models_keeps_the_old_one_if_loading_fails(monkeypatch):
+    import models
+
+    def broken(key):
+        raise AppError("tts", "download failed")
+
+    monkeypatch.setattr(tts, "_load_model", broken)
+    with pytest.raises(AppError, match="download failed"):
+        tts.switch_model("multilingual")
+    assert models.active_key() == "english"
+    with pytest.raises(AppError, match="Unknown"):
+        tts.switch_model("nope")
+
+
+def test_switching_models_loads_then_commits(monkeypatch):
+    import models
+
+    monkeypatch.setattr(tts, "_load_model", lambda key: f"model-{key}")
+    tts._states["me"] = (0, "old state")
+    tts.switch_model("hindi")
+    assert models.active_key() == "hindi" and tts._model == "model-hindi" and not tts._states
+    monkeypatch.setattr(tts, "_model", None)
+
+
+def test_language_choices_follow_the_model(monkeypatch):
+    import models
+
+    assert models.asr_language() == "en" and models.reply_rule() == ""
+    models.set_active_key("multilingual")
+    assert models.asr_language() is None and "Devanagari" in models.reply_rule()
+    models.set_asr_language("hi")
+    assert models.asr_language() == "hi"
+    models.set_asr_language("auto")
+    assert models.asr_language() is None
+    models.set_active_key("hindi")
+    assert models.asr_language() == "hi" and "Hindi" in models.reply_rule()
+    monkeypatch.setenv("POCKET_MODEL", "multilingual")
+    models._file("model.txt").unlink()
+    assert models.active_key() == "multilingual"

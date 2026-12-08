@@ -8,6 +8,7 @@ import streamlit as st
 import auth
 import cards
 import chat_style
+import models
 import pipeline
 import player
 import store
@@ -34,10 +35,12 @@ ui.kpis([
     ("Voices", len(tts.list_profiles()), "profiles ready" if tts.profile_exists() else "create one first",
      "" if tts.profile_exists() else "warn"),
 ])
+if "flash" in st.session_state:
+    st.success(st.session_state.pop("flash"))
 ui.chips([
     ("Voice profile ready", "ok") if tts.profile_exists() else ("No voice profile yet", "warn"),
     ("Groq key set", "ok") if s.groq_api_key else ("Groq key missing", "bad"),
-    (f"ASR {s.asr_model_label}", ""), (f"LLM {s.llm_model}", ""), (f"TTS {tts.MODEL_NAME}", ""),
+    (f"Model: {models.current()['key']}", ""), (f"ASR {s.asr_model_label}", ""), (f"LLM {s.llm_model}", ""), (f"TTS {tts.MODEL_NAME}", ""),
 ])
 
 ss = st.session_state
@@ -63,6 +66,8 @@ if fast:
         player.prepare()
 
 with st.sidebar:
+    with st.expander("🌐 Voice model & language", expanded=False):
+        ui.model_switcher("home", compact=True)
     st.subheader("Settings")
     if auth.can_manage_voices(s, ss.get("admin", False)):  # visitors on a public link keep the default prompt
         ss["prompt"] = st.text_area("System prompt", ss["prompt"], height=140)

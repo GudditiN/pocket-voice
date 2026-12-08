@@ -7,6 +7,7 @@ import threading
 import streamlit as st
 
 import auth
+import models
 import monitor
 import store
 import tts
@@ -262,3 +263,45 @@ def panel(title: str, note: str = "") -> None:
 def empty_state(icon: str, title: str, text: str) -> None:
     st.markdown(f"<div class='pv-empty'><div class='big'>{icon}</div><h3>{html.escape(title)}</h3>"
                 f"<div style='opacity:.75'>{html.escape(text)}</div></div>", unsafe_allow_html=True)
+
+
+def model_switcher(where: str, compact: bool = False) -> None:
+    """Choose the voice model and the language spoken to the assistant. Only admins can change the shared choice.
+
+    A model is downloaded the first time it is chosen (hundreds of MB, into the Hugging Face cache) and replaces
+    the previous one in memory. If loading fails, the previous model stays active.
+    """
+    from errors import AppError
+
+    can_change = auth.can_manage_voices(get_settings(), st.session_state.get("admin", False))
+    now = models.current()
+    st.markdown(f"**🌐 Voice model:** {html.escape(now['label'])}", unsafe_allow_html=True)
+    languages = [models.LANGUAGE_NAMES[c] for c in now["languages"]]
+    st.caption("Speaks: " + ", ".join(languages))
+    if not can_change:
+        return
+    keys = list(models.MODELS)
+    choice = st.selectbox("Switch model", keys, index=keys.index(now["key"]), key=f"model_pick_{where}",
+                          format_func=lambda k: models.MODELS[k]["label"])
+    info = models.MODELS[choice]
+    if not compact:
+        st.caption(f"{info['note']}  \nDownload: {info['size']} · licence {info['license']} · "
+                   f"[model page]({info['source']})")
+    if choice != now["key"] and st.button(f"Load {choice}", key=f"model_load_{where}", type="primary",
+                                          help="Downloads the model the first time, which can take a few minutes."):
+        try:
+            with st.spinner(f"Loading '{info['label']}'… the first time this downloads {info['size']}."):
+                tts.switch_model(choice)
+            st.session_state["flash"] = (f"Now using: {info['label']}. Your voices are re-encoded for it "
+                                         "automatically the first time they speak.")
+            st.rerun()
+        except AppError as e:
+            st.error(f"{e.message}  \n_Your previous model is still active._")
+    if len(now["languages"]) > 1:  # speech recognition: let Whisper detect, or pin one language
+        options = [models.AUTO, *now["languages"]]
+        current = models.asr_language() or models.AUTO
+        picked = st.selectbox("Language you speak", options, index=options.index(current), key=f"asr_lang_{where}",
+                              format_func=lambda c: "Detect automatically" if c == models.AUTO else models.LANGUAGE_NAMES[c])
+        if picked != current:
+            models.set_asr_language(picked)
+            st.rerun()

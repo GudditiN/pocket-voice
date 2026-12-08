@@ -17,7 +17,7 @@ def isolated_env(tmp_path, monkeypatch):
     import live
 
     live.CACHE.clear()  # one test's web results must not answer another's
-    for var in ("POCKET_TEMP", "POCKET_STEPS", "POCKET_EOS_THRESHOLD", "POCKET_DENOISE"):
+    for var in ("POCKET_TEMP", "POCKET_STEPS", "POCKET_EOS_THRESHOLD", "POCKET_DENOISE", "POCKET_MODEL"):
         monkeypatch.delenv(var, raising=False)
 
 

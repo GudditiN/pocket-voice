@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import live
+import models
 from asr import _groq_client
 from config import get_settings
 from errors import AppError, from_groq
@@ -74,6 +75,8 @@ def _prepare(history: list[dict], question: str, system_prompt: str | None, use_
     client = _groq_client(s.request_timeout_s)
     recent = history[-2 * s.history_turns :] if s.history_turns > 0 else []
     system = f"{system_prompt or s.system_prompt}\n{today(s.app_timezone)}"
+    if models.reply_rule():
+        system += "\n" + models.reply_rule()
     if s.live_region == "IN":
         system += "\n" + INDIA_RULES
     if use_web:

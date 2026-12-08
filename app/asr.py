@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 
+import models
 from config import get_settings
 from errors import AppError, from_groq
 
@@ -23,9 +24,11 @@ def transcribe(wav_bytes: bytes) -> str:
     if s.asr_backend == "local":
         return _transcribe_local(wav_bytes)
     client = _groq_client(s.request_timeout_s)
+    language = models.asr_language()  # None lets Whisper detect it
     try:
         resp = client.audio.transcriptions.create(
-            file=("question.wav", wav_bytes), model=s.asr_model, language="en", temperature=0.0,
+            file=("question.wav", wav_bytes), model=s.asr_model, temperature=0.0,
+            **({"language": language} if language else {}),
         )
     except AppError:
         raise
@@ -43,7 +46,7 @@ def _transcribe_local(wav_bytes: bytes) -> str:
     try:
         if _local_model is None:
             _local_model = WhisperModel("base", device="cpu", compute_type="int8")
-        segments, _ = _local_model.transcribe(io.BytesIO(wav_bytes), language="en")
+        segments, _ = _local_model.transcribe(io.BytesIO(wav_bytes), language=models.asr_language())
         return " ".join(seg.text.strip() for seg in segments).strip()
     except Exception as e:
         raise AppError("asr", f"Local transcription failed: {e}") from e

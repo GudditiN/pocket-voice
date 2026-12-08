@@ -169,6 +169,23 @@ flowchart LR
 
 ---
 
+## 🌐 Languages and voice models
+
+Switch the voice model from the app (**Voice Setup → 🌐 Voice model**, or the Assistant sidebar) and play with it. The first time you pick a model it downloads into the Hugging Face cache, so do this in Codespaces. If loading fails, the previous model stays active.
+
+| Model | Languages | Download | Notes |
+|---|---|---|---|
+| **english** (default) | English | the standard model | Official PocketTTS. Best English quality. |
+| **multilingual** | English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, and English mixed into them | about 420 MB | [Thanushttk/pocket-tts-multilingual](https://huggingface.co/Thanushttk/pocket-tts-multilingual), an early community fine-tune. |
+| **hindi** | Hindi only | about 220–410 MB | [saryps-labs/pocket-tts-hindi](https://huggingface.co/saryps-labs/pocket-tts-hindi), v0.1. May need a newer `pocket-tts`. |
+
+All three are CC-BY-4.0: credit the authors if you share the results.
+
+- **Your voices carry over.** Each voice keeps its recording; the first time a voice speaks with a new model, its recording is encoded for that model automatically (a few seconds). Replacing a voice discards the other models' versions.
+- **Speech recognition** follows the model: English for `english`, Hindi for `hindi`, and for `multilingual` either automatic detection or the language you pick.
+- **Answers** are written in the language you used (Hindi in Devanagari), which the voice then speaks. Stock English filler phrases are skipped for Hindi-only.
+- **Choose by ear.** `uv run python scripts/compare_models.py --voice default` speaks the same sentences with each model and prints load time, speed, memory and a match score, and saves the WAVs so you can listen. The match score was calibrated on English, so for Hindi trust your ears.
+
 ## 🔬 About PocketTTS
 
 [PocketTTS](https://github.com/kyutai-labs/pocket-tts) is Kyutai's lightweight text-to-speech model with voice cloning. The figures below are **Kyutai's published claims**, not measurements from this project.

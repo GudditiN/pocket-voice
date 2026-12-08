@@ -6,6 +6,7 @@ from datetime import datetime
 import streamlit as st
 
 import effects
+import models
 import quality
 import similarity
 import tts
@@ -24,6 +25,8 @@ if "flash" in ss:
     st.success(ss.pop("flash"))
 
 manage = ui.voice_admin()
+with st.expander(f"🌐 Voice model: {models.current()['label']}", expanded=False):
+    ui.model_switcher("setup")
 profiles = tts.list_profiles()
 names = [p["name"] for p in profiles]
 active = tts.active_profile()
@@ -40,7 +43,13 @@ st.subheader("Your voices")
 if not profiles:
     st.info("No voice profile yet." + (" Add one below." if manage else ""))
 else:
-    sentence = st.text_input("Test sentence", "Hello! This is an AI-generated voice based on my own recording.")
+    spoken = models.current()["languages"]
+    samples = {models.LANGUAGE_NAMES[c]: models.SAMPLES[c] for c in spoken}
+    if "en" in spoken and len(spoken) > 1:
+        samples["Hindi + English mixed"] = models.SAMPLES["mixed"]
+    pick = st.selectbox("Test sentence language", list(samples), key="sample_language") if len(samples) > 1 else None
+    sentence = st.text_input("Test sentence", samples[pick] if pick else next(iter(samples.values())),
+                             key=f"test_sentence_{pick}")
     for p in profiles:
         name = p["name"]
         facts = tts.voice_facts(name) if p["has_reference"] else None
@@ -123,6 +132,8 @@ make_default = st.checkbox("Make this the default voice", value=True)
 st.markdown("Use **your own voice** (or a voice you have explicit permission to use), in a quiet room.")
 consent = st.checkbox("This is my own voice, or I have explicit permission to use it.")
 
+if models.speaks("hi"):
+    PASSAGES = {**PASSAGES, "हिन्दी (Hindi)": models.HINDI_PASSAGE}
 choice = st.selectbox("Reading passage", list(PASSAGES))
 with st.container(border=True):
     st.caption("🎙️ READ THIS ALOUD")
@@ -358,8 +369,9 @@ if profiles:
         ss["compare_voice"] = active
     voice_col, line_col = st.columns([1, 3])
     target = voice_col.selectbox("Voice", names, key="compare_voice")
-    line = line_col.text_input("Sentence", "Honestly, I think this sounds a lot like me. The weather looks great "
-                                           "today, so let's take a short walk.", key="compare_line")
+    sentence_default = ("Honestly, I think this sounds a lot like me. The weather looks great today, so let's take a "
+                        "short walk." if models.speaks("en") else models.SAMPLES[models.current()["languages"][0]])
+    line = line_col.text_input("Sentence", sentence_default, key=f"compare_line_{models.active_key()}")
     original = tts.reference_wav(target)
     facts = tts.voice_facts(target) if original else None
     saved = tts.get_tuning(target)

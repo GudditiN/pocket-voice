@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 import effects
+import models
 import similarity
 from audio import SILENCE_RMS, float_to_wav, normalize_wav, reduce_noise, to_dbfs, trim_wav, wav_info
 from config import get_settings
@@ -43,6 +44,7 @@ _LIMITS = {"temp": (0.05, 1.5), "steps": (1, 8), "eos_threshold": (-10.0, 5.0), 
 
 _lock = threading.Lock()  # PocketTTS is not assumed thread-safe: one synthesis at a time
 _model = None
+_model_key = None  # which entry of models.MODELS is loaded
 _states: dict[str, tuple[float, object]] = {}  # profile name -> (file mtime, loaded voice state)
 last_timings: dict[str, float] = {}
 
@@ -74,21 +76,45 @@ def _explain(prefix: str, e: Exception) -> AppError:
     return AppError("tts", f"{prefix}: {text}")
 
 
-def _get_model():
-    global _model
-    if _model is None:
-        t = time.perf_counter()
-        try:
-            from pocket_tts import TTSModel
+def _load_model(key: str):
+    """Load one of the models in models.MODELS. Downloads it on first use (into the Hugging Face cache)."""
+    t = time.perf_counter()
+    try:
+        from pocket_tts import TTSModel
 
-            _model = TTSModel.load_model(quantize=get_settings().quantize)
-        except ImportError:
-            raise AppError("tts", "pocket-tts is not installed. Run `uv sync`.") from None
-        except Exception as e:  # download failures, auth errors, out of disk, ...
-            raise _explain("Could not load the PocketTTS model", e) from e
-        last_timings["model_load_s"] = time.perf_counter() - t
-        log.info("PocketTTS loaded in %.1fs", last_timings["model_load_s"])
+        options = {"quantize": get_settings().quantize}
+        if models.MODELS[key]["config"]:
+            options["config"] = models.MODELS[key]["config"]
+        model = TTSModel.load_model(**options)
+    except ImportError:
+        raise AppError("tts", "pocket-tts is not installed. Run `uv sync`.") from None
+    except Exception as e:  # download failures, an unsupported config, out of disk, ...
+        raise _explain(f"Could not load the voice model '{models.MODELS[key]['label']}'", e) from e
+    last_timings["model_load_s"] = time.perf_counter() - t
+    log.info("Voice model %s loaded in %.1fs", key, last_timings["model_load_s"])
+    return model
+
+
+def _get_model():
+    global _model, _model_key
+    if _model is None:
+        _model_key = models.active_key()
+        _model = _load_model(_model_key)
     return _model
+
+
+def switch_model(key: str) -> None:
+    """Make another model the active one. The new model is loaded first: if that fails, nothing changes."""
+    global _model, _model_key
+    if key not in models.MODELS:
+        raise AppError("tts", f"Unknown voice model {key!r}.")
+    if _model is not None and _model_key == key and models.active_key() == key:
+        return
+    fresh = _load_model(key)  # may take minutes the first time (download); the old model keeps working meanwhile
+    with _lock:
+        _model, _model_key = fresh, key
+        _states.clear()  # a voice state belongs to the model that made it
+        models.set_active_key(key)
 
 
 # ---------------------------------------------------------------- tuning
@@ -247,9 +273,20 @@ def slug(name: str) -> str:
     return s
 
 
+def _state_name(key: str) -> str:
+    return "profile.safetensors" if key == models.DEFAULT else f"profile.{key}.safetensors"
+
+
 def _paths(name: str):
+    """(voice folder, recording, saved voice state for the active model). Each model keeps its own state file."""
     d = get_settings().profiles_dir / name
-    return d, d / "reference.wav", d / "profile.safetensors"
+    return d, d / "reference.wav", d / _state_name(models.active_key())
+
+
+def _has_voice(name: str) -> bool:
+    """A voice exists if its recording or any model's saved state does: states are re-made from the recording."""
+    d = _paths(name)[0]
+    return d.is_dir() and ((d / "reference.wav").exists() or any(d.glob("profile*.safetensors")))
 
 
 def _migrate_legacy() -> None:
@@ -271,9 +308,12 @@ def list_profiles() -> list[dict]:
     out = []
     if root.exists():
         for d in sorted(root.iterdir()):
-            prof = d / "profile.safetensors"
-            if d.is_dir() and prof.exists():
-                out.append({"name": d.name, "created": prof.stat().st_mtime, "kb": prof.stat().st_size / 1024,
+            files = sorted(d.glob("profile*.safetensors")) + [d / "reference.wav"]
+            files = [f for f in files if f.exists()]
+            if d.is_dir() and files:
+                states = [f for f in files if f.suffix == ".safetensors"]
+                shown = _paths(d.name)[2] if _paths(d.name)[2].exists() else (states or files)[0]
+                out.append({"name": d.name, "created": shown.stat().st_mtime, "kb": shown.stat().st_size / 1024,
                             "has_reference": (d / "reference.wav").exists()})
     return out
 
@@ -297,16 +337,15 @@ def set_active(name: str) -> None:
 
 def profile_exists(name: str | None = None) -> bool:
     name = name or active_profile()
-    return bool(name) and _paths(name)[2].exists()
+    return bool(name) and _has_voice(name)
 
 
 def profile_info(name: str | None = None) -> dict | None:
     name = name or active_profile()
-    if not name or not _paths(name)[2].exists():
+    if not name or not _has_voice(name):
         return None
-    _, ref, prof = _paths(name)
-    return {"name": name, "created": prof.stat().st_mtime, "profile_kb": prof.stat().st_size / 1024,
-            "has_reference": ref.exists()}
+    mine = next((p for p in list_profiles() if p["name"] == name), None)
+    return {"name": name, "created": mine["created"], "profile_kb": mine["kb"], "has_reference": mine["has_reference"]}
 
 
 def prepare_reference(wav_bytes: bytes, denoise: str = "off") -> tuple[bytes, dict]:
@@ -364,6 +403,9 @@ def build_profile(wav_bytes: bytes, name: str = "default", make_active: bool = T
             raise _explain("Voice profile creation failed", e) from e
         os.replace(ref_tmp, ref)
         os.replace(prof_tmp, prof)
+        for stale in d.glob("profile*.safetensors"):  # states other models made from the previous recording
+            if stale != prof:
+                stale.unlink(missing_ok=True)
         shutil.rmtree(d / "fillers", ignore_errors=True)  # phrases made with the previous recording
         os.chmod(prof, 0o600)
         _states[name] = (prof.stat().st_mtime, state)
@@ -374,11 +416,31 @@ def build_profile(wav_bytes: bytes, name: str = "default", make_active: bool = T
             "quality": facts and facts["quality"], "ceiling": facts and facts["ceiling"]}
 
 
+def _encode_from_recording(name: str) -> None:
+    """Make the active model's voice state for an existing voice from its stored recording (once)."""
+    _, ref, prof = _paths(name)
+    tmp = prof.with_suffix(".tmp")
+    try:
+        from pocket_tts import export_model_state
+
+        state = _get_model().get_state_for_audio_prompt(str(ref))
+        export_model_state(state, str(tmp))
+        os.replace(tmp, prof)
+        os.chmod(prof, 0o600)
+    except AppError:
+        raise
+    except Exception as e:
+        tmp.unlink(missing_ok=True)
+        raise _explain(f"Could not prepare the voice '{name}' for the {models.current()['label']} model", e) from e
+
+
 def _load_state(name: str):
     """Load a saved voice state from disk (cached; reloaded if the file changes)."""
-    prof = _paths(name)[2]
+    _, ref, prof = _paths(name)
     if not prof.exists():
-        raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
+        if not ref.exists():
+            raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
+        _encode_from_recording(name)  # a voice made with another model: encode its recording for this one
     mtime = prof.stat().st_mtime
     cached = _states.get(name)
     if cached is None or cached[0] != mtime:
@@ -533,14 +595,15 @@ FILLERS = {"think": ["Hmm, let me think.", "Okay, one second.", "Right, so..."],
 
 
 def _filler_path(name: str, text: str):
-    key = hashlib.sha1(f"{text}|{json.dumps(get_tuning(name), sort_keys=True)}".encode()).hexdigest()[:16]
+    key = hashlib.sha1(f"{models.active_key()}|{text}|{json.dumps(get_tuning(name), sort_keys=True)}"
+                       .encode()).hexdigest()[:16]
     return _paths(name)[0] / "fillers" / f"{key}.wav"
 
 
 def filler(kind: str, profile: str | None = None) -> bytes | None:
     """A ready-made short phrase in this voice, or None. Never generates (so it never adds delay)."""
     name = profile or active_profile()
-    if not name:
+    if not name or not models.speaks("en"):  # the stock phrases are English
         return None
     ready = [p for p in (_filler_path(name, t) for t in FILLERS.get(kind, [])) if p.exists()]
     return random.choice(ready).read_bytes() if ready else None
@@ -549,7 +612,7 @@ def filler(kind: str, profile: str | None = None) -> bytes | None:
 def make_fillers(profile: str | None = None) -> int:
     """Generate any missing filler phrases for a voice. Returns how many were created."""
     name = profile or active_profile()
-    if not name or not profile_exists(name):
+    if not name or not profile_exists(name) or not models.speaks("en"):
         return 0
     made = 0
     for text in (t for phrases in FILLERS.values() for t in phrases):
