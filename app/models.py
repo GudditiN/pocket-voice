@@ -25,6 +25,10 @@ MODELS: dict[str, dict] = {
     "multilingual": {
         "label": "Multilingual · English, Hindi, Telugu + 5 more (community)",
         "config": "hf://Thanushttk/pocket-tts-multilingual/config.yaml",
+        # its config names the weights and tokenizer by relative path, so the three files are fetched into the
+        # Hugging Face cache and the config is read from there (the sample clips are skipped)
+        "snapshot": {"repo": "Thanushttk/pocket-tts-multilingual",
+                     "files": ["config.yaml", "model.safetensors", "tokenizer.model"]},
         "languages": ["en", "hi", "te", "ta", "mr", "kn", "ml"],
         "asr": None,  # Whisper picks the language, or the user chooses one
         "size": "about 420 MB download, once",

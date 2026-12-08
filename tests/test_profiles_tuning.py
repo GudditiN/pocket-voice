@@ -218,3 +218,22 @@ def test_language_choices_follow_the_model(monkeypatch):
     monkeypatch.setenv("POCKET_MODEL", "multilingual")
     models._file("model.txt").unlink()
     assert models.active_key() == "multilingual"
+
+
+def test_multilingual_model_is_fetched_as_a_folder_so_relative_paths_resolve(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    asked = {}
+
+    def fake_download(repo_id, allow_patterns):
+        asked.update(repo=repo_id, files=allow_patterns)
+        return str(tmp_path / "snap")
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_download))
+    config = tts._model_config("multilingual")
+    assert config == str(tmp_path / "snap" / "config.yaml")
+    assert asked["repo"] == "Thanushttk/pocket-tts-multilingual" and "model.safetensors" in asked["files"]
+    assert not any("samples" in f for f in asked["files"])
+    assert tts._model_config("hindi").startswith("hf://saryps-labs/")  # absolute paths: loaded straight from the hub
+    assert tts._model_config("english") is None

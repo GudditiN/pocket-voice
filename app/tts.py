@@ -15,6 +15,7 @@ import re
 import shutil
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -76,6 +77,18 @@ def _explain(prefix: str, e: Exception) -> AppError:
     return AppError("tts", f"{prefix}: {text}")
 
 
+def _model_config(key: str) -> str | None:
+    """The config to load a model from. Some models need their files fetched together first."""
+    entry = models.MODELS[key]
+    snap = entry.get("snapshot")
+    if not snap:
+        return entry["config"]
+    from huggingface_hub import snapshot_download
+
+    folder = snapshot_download(repo_id=snap["repo"], allow_patterns=snap["files"])
+    return str(Path(folder) / "config.yaml")
+
+
 def _load_model(key: str):
     """Load one of the models in models.MODELS. Downloads it on first use (into the Hugging Face cache)."""
     t = time.perf_counter()
@@ -83,8 +96,9 @@ def _load_model(key: str):
         from pocket_tts import TTSModel
 
         options = {"quantize": get_settings().quantize}
-        if models.MODELS[key]["config"]:
-            options["config"] = models.MODELS[key]["config"]
+        config = _model_config(key)
+        if config:
+            options["config"] = config
         model = TTSModel.load_model(**options)
     except ImportError:
         raise AppError("tts", "pocket-tts is not installed. Run `uv sync`.") from None
