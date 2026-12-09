@@ -87,3 +87,15 @@ def test_history_in_memory():
     monitor._history.clear()
     monitor._history.append(monitor.sample())
     assert len(monitor.history(900)) == 1
+
+
+def test_language_voices_are_saved_and_replaced():
+    assert store.init() and store.language_voices() == {}
+    store.set_language_voice("hi", "alpha")
+    store.set_language_voice("te", "beta")
+    store.set_language_voice("hi", "gamma")  # a new pick replaces the old one
+    assert store.language_voices() == {"hi": "gamma", "te": "beta"}
+    store.set_language_voice("te", None)
+    assert store.language_voices() == {"hi": "gamma"}
+    store.cleanup()
+    assert store.language_voices() == {"hi": "gamma"}  # metrics cleanup leaves the picks alone

@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS errors (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, category TEXT, message TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_errors_ts ON errors(ts);
+CREATE TABLE IF NOT EXISTS language_voices (
+  language TEXT PRIMARY KEY, voice TEXT NOT NULL, updated REAL NOT NULL
+);
 """
 
 REQUEST_COLS = ["id", "ts", "asr_ms", "llm_ms", "tts_ms", "total_ms", "in_audio_s", "out_audio_s", "status",
@@ -113,6 +116,22 @@ def query_samples(since: float) -> list[dict]:
 def query_errors(since: float, limit: int = 50) -> list[dict]:
     return _run(lambda c: [dict(r) for r in c.execute(
         "SELECT * FROM errors WHERE ts >= ? ORDER BY ts DESC LIMIT ?", (since, limit))], [])
+
+
+def language_voices() -> dict[str, str]:
+    """{language code: voice name} picked for each language. Never cleaned up with the metrics."""
+    rows = _run(lambda c: c.execute("SELECT language, voice FROM language_voices").fetchall(), [])
+    return {row["language"]: row["voice"] for row in rows}
+
+
+def set_language_voice(language: str, voice: str | None) -> None:
+    """Save the voice for a language (voice=None goes back to 'same as the voice picked above')."""
+    if voice is None:
+        _run(lambda c: c.execute("DELETE FROM language_voices WHERE language = ?", (language,)), write=True)
+    else:
+        _run(lambda c: c.execute("INSERT INTO language_voices (language, voice, updated) VALUES (?, ?, ?) "
+                                 "ON CONFLICT(language) DO UPDATE SET voice = excluded.voice, updated = excluded.updated",
+                                 (language, voice, time.time())), write=True)
 
 
 def cleanup() -> int:
