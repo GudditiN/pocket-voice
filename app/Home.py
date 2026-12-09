@@ -73,6 +73,14 @@ with st.container(key="pv-toolbar"):
                          help="Start talking while the answer is still being written.")
 ss["use_web"] = use_web
 ss["fast"] = fast
+defaults = tts.language_defaults()
+by_language = False
+if defaults:  # chosen on the Language Ratings page
+    by_language = st.toggle("🌐 Best voice for each language", value=ss.get("by_language", True),
+                            help="Speak each reply in the voice you set as default for its language: "
+                                 + ", ".join(f"{models.LANGUAGE_NAMES[c].split(' (')[0]}: {v}" for c, v in defaults.items())
+                                 + ". Other languages use the voice picked above.")
+    ss["by_language"] = by_language
 if fast:
     with st.container(key="pvsound-unlock"):
         player.prepare()
@@ -185,6 +193,7 @@ def process(audio_bytes=None, text=None):
             audio_bytes, ss["history"], ss["prompt"], text=text, profile=voice, use_web=use_web,
             on_status=on_status,
             on_audio=say if fast else None, on_text=show_text, on_question=question_slot.write,
+            by_language=by_language,
         )
         if result.status != "success":
             if not writing["started"]:
@@ -195,7 +204,7 @@ def process(audio_bytes=None, text=None):
         timing = timing_line(result)
         status.update(label=timing, state="complete")
         answer_slot.write(result.answer)
-        turn = {"id": turn_id, "q": result.question, "a": result.answer, "wav": result.audio_wav, "voice": voice,
+        turn = {"id": turn_id, "q": result.question, "a": result.answer, "wav": result.audio_wav, "voice": result.voice or voice,
                 "timing": timing, "ms": dict(result.timings_ms), "first_ms": result.first_audio_ms, "sources": result.sources, "cards": result.cards, "images": result.images}
         # In fast mode the reply has already been played piece by piece: the player is for replaying it.
         reply_end(turn, autoplay=not fast)

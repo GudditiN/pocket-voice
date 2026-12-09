@@ -75,3 +75,78 @@ def test_tune_languages_needs_the_stored_recording(monkeypatch):
     monkeypatch.setattr(tts, "voiceprint", lambda name: None)
     with pytest.raises(AppError):
         tts.tune_languages("a")
+
+
+def rated(name, **by_language):
+    import json
+    voice(name)
+    path = get_settings().profiles_dir / name / "languages.json"
+    path.write_text(json.dumps({models.active_key(): {
+        code: {"tuning": {"temp": 0.3, "steps": 1, "eos_threshold": -4.0}, "match": r, "clean": 100, "rating": r,
+               "issues": [], "at": 0} for code, r in by_language.items()}}))
+
+
+def test_default_voice_per_language_is_used_and_survives_rename():
+    voice("a")
+    voice("b")
+    assert tts.voice_for("नमस्ते", "a") == "a"  # no default yet: the fallback
+    tts.set_language_default("hi", "b")
+    assert tts.language_defaults() == {"hi": "b"}
+    assert tts.voice_for("नमस्ते आज", "a") == "b" and tts.voice_for("Hello", "a") == "a"
+    tts.rename_profile("b", "c")
+    assert tts.language_defaults() == {"hi": "c"}
+    tts.delete_profile("c")
+    assert tts.language_defaults() == {}  # a deleted voice is no longer a default
+    with pytest.raises(AppError):
+        tts.set_language_default("hi", "missing")
+    with pytest.raises(AppError):
+        tts.set_language_default("xx", "a")
+
+
+def test_turn_uses_the_language_default_voice(monkeypatch):
+    import pipeline
+
+    voice("a")
+    voice("b")
+    tts.set_language_default("hi", "b")
+    used = []
+    monkeypatch.setattr(tts, "synthesize", lambda text, profile=None, tuning=None: (used.append(profile) or b"RIFF", 1.0))
+    monkeypatch.setattr(pipeline.llm, "answer", lambda *a, **k: ("नमस्ते दोस्त", {}))
+    result = pipeline.run_turn(None, [], None, text="hi", profile="a", by_language=True)
+    assert result.status == "success" and used == ["b"] and result.voice == "b"
+    used.clear()
+    assert pipeline.run_turn(None, [], None, text="hi", profile="a").voice == "a"  # off: the chosen voice
+
+
+def test_language_ratings_page_shows_the_grid_and_sets_a_default():
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    rated("alpha", hi=90, en=70)
+    rated("beta", hi=60, en=95)
+    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Ratings.py")
+    at = AppTest.from_file(page, default_timeout=60).run()
+    assert not at.exception, at.exception
+    # the multilingual model is not active in tests, so only English is offered: pick beta (95) for it
+    box = next(b for b in at.selectbox if b.key == "default_en")
+    box.select("beta").run()
+    assert not at.exception, at.exception
+    assert tts.language_defaults() == {"en": "beta"}
+
+
+def test_a_voice_can_be_tuned_from_the_ratings_page(monkeypatch):
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    voice("fresh")  # never tuned
+    calls = []
+    monkeypatch.setattr(tts, "tune_languages", lambda name, languages=None, on_progress=None:
+                        calls.append((name, languages)) or {})
+    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Ratings.py")
+    at = AppTest.from_file(page, default_timeout=60).run()
+    assert not at.exception, at.exception
+    at.button(key="tune_fresh").click().run()
+    assert not at.exception, at.exception
+    assert calls == [("fresh", ["en"])]  # only English is offered by the model used in tests

@@ -154,6 +154,7 @@ flowchart LR
 | [app/pages/1_Voice_Setup.py](app/pages/1_Voice_Setup.py) | Manage voices: create, test, set default, delete |
 | [app/auth.py](app/auth.py), [scripts/expose.py](scripts/expose.py) | Passwords and permissions; public link for `--expose` |
 | [app/pages/2_Dashboard.py](app/pages/2_Dashboard.py) | System and voice analytics |
+| [app/pages/3_Language_Ratings.py](app/pages/3_Language_Ratings.py) | Rating of every voice in every language; default voice per language |
 | [app/pipeline.py](app/pipeline.py) | One turn: ASR → LLM → TTS, timing, error categories |
 | [app/tts.py](app/tts.py) | PocketTTS model, named voice profiles, tuning |
 | [app/quality.py](app/quality.py) | Recording score and silence trimming |
@@ -211,6 +212,10 @@ Only `temp`, `steps` and `eos_threshold` are chosen automatically. Your own pitc
 The **rating** is `0.55 × likeness + 0.45 × clean`. A take with clicks or breaks (clean below 60) is capped at 55, however close it sounds. Verdicts: **Excellent** 80+, **Good** 65–79, **Fair** 50–64, **Weak** below 50. A Weak language gets a warning: another recording usually helps more than more tuning.
 
 **How it is used.** When the assistant speaks, the language of the sentence is detected from its script (Latin → English; Devanagari → Hindi, or Marathi if you chose Marathi for speech recognition; Telugu, Tamil, Kannada and Malayalam have their own scripts; mixed text goes to the script with the most letters). The settings saved for that language are used for that sentence. Settings saved by auto-tune take priority over the voice's manual tuning for `temp`, `steps` and `eos_threshold`; delete `languages.json` in the voice folder to go back to the manual values.
+
+**Tune from the Language Ratings page.** Its **Tune voices** section lists every voice with its status (tuned for all languages, partly tuned, or not tuned). **✨ Tune** tunes only the missing languages of that voice (for example after you switch to the multilingual model), **🔁 Re-tune all** redoes every language, and **Tune all voices that need it** does them in one go.
+
+**Choose who speaks which language.** The **🌐 Language Ratings** page shows every voice against every language in one grid. For each language you can pick a default voice (the best-rated ones are listed first), or press **Use the best-rated voice for every language**. On the Assistant page, the **Best voice for each language** switch then speaks each reply in the default voice for its language; languages without a default use the voice picked above. Defaults are saved in `data/voice/language_defaults.json`, follow a voice when it is renamed, and are dropped if the voice is deleted.
 
 **Limits.**
 - It rates the sample sentences, not your real replies, so a language can still stumble on unusual words.

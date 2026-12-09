@@ -475,6 +475,46 @@ def tune_languages(name: str, languages: list[str] | None = None, on_progress=la
     return out
 
 
+# ---------------------------------------------------------------- default voice per language
+def _defaults_file():
+    return get_settings().voice_dir / "language_defaults.json"
+
+
+def language_defaults() -> dict[str, str]:
+    """{language code: voice name} chosen on the Language Ratings page. Voices that no longer exist are left out."""
+    try:
+        data = json.loads(_defaults_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {code: name for code, name in data.items() if code in models.LANGUAGE_NAMES and isinstance(name, str)
+            and profile_exists(name)}
+
+
+def set_language_default(language: str, name: str | None) -> None:
+    """Make a voice the default for one language (name=None clears it)."""
+    if language not in models.LANGUAGE_NAMES:
+        raise AppError("bad_input", f"Unknown language {language!r}.")
+    if name is not None and not profile_exists(name):
+        raise AppError("no_profile", f"There is no profile named {name!r}.")
+    data = language_defaults()
+    if name is None:
+        data.pop(language, None)
+    else:
+        data[language] = name
+    path = _defaults_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+def voice_for(text: str, fallback: str | None = None) -> str | None:
+    """The voice to speak a text: the default chosen for its language, else `fallback`."""
+    return language_defaults().get(models.detect_language(text)) or fallback
+
+
 # ---------------------------------------------------------------- profiles
 def slug(name: str) -> str:
     s = re.sub(r"[^a-z0-9_-]+", "-", (name or "").lower().strip()).strip("-")[:32]
@@ -746,9 +786,12 @@ def rename_profile(old: str, new: str) -> str:
     if _paths(new)[0].exists():
         raise AppError("bad_audio", f"A voice called {new!r} already exists. Pick another name.")
     was_active = active_profile() == old
+    moved = [code for code, voice in language_defaults().items() if voice == old]
     with _lock:
         os.replace(_paths(old)[0], _paths(new)[0])
         _states.pop(old, None)
+    for code in moved:
+        set_language_default(code, new)
     if was_active:
         set_active(new)
     return new
