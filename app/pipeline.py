@@ -95,7 +95,7 @@ def run_turn(audio_bytes: bytes | None, history: list[dict], system_prompt: str 
     profile: name of the voice that speaks the answer (default: the active one).
     on_audio: if given, reply fast: speak each sentence while the answer is still being written, passing WAV
     pieces to on_audio and the text so far to on_text.
-    by_language: speak each sentence in the voice chosen as the default for its language (Language Ratings page);
+    by_language: speak each sentence in the voice chosen as the default for its language (Language Voices page);
     `profile` is used for languages without a default.
     """
     s = get_settings()

@@ -361,7 +361,7 @@ def closest_settings(text: str, name: str, runs: int = 2, on_progress=lambda don
 
 
 # ---------------------------------------------------------------- per-language auto-tune
-AUTO_KEYS = ("temp", "steps", "eos_threshold")  # what auto-tune decides; pitch, speed and cleanup stay the user's
+AUTO_KEYS = ("temp", "steps", "eos_threshold", "pitch")  # what auto-tune decides; speed and cleanup stay the user's
 
 
 def rate_clip(match: int, clean: int) -> int:
@@ -409,22 +409,26 @@ def _save_language_result(name: str, language: str, result: dict) -> None:
     os.replace(tmp, path)
 
 
-def _score_clip(target: dict, wav: bytes) -> tuple[int, int, list[str]]:
-    """(match to the voice, cleanliness, problems found) for one spoken clip."""
+def _score_clip(target: dict, wav: bytes) -> tuple[int, int, list[str], float | None]:
+    """(match to the voice, cleanliness, problems found, pitch difference in semitones) for one spoken clip."""
     try:
-        match = similarity.compare(target, similarity.profile(wav))["score"]
+        match = similarity.compare(target, similarity.profile(wav))
     except AppError:  # too little speech to measure the voice
-        match = 0
+        match = {"score": 0}
     faults = glitch.analyse_wav(wav)
-    return match, faults["score"], faults["issues"]
+    return match["score"], faults["score"], faults["issues"], match.get("semitones")
 
 
 def tune_languages(name: str, languages: list[str] | None = None, on_progress=lambda done, total, label: None) -> dict:
     """Find the best settings for each language the active model speaks, and rate how well the voice does in it.
 
-    For every language a short sample sentence is spoken with several expression/quality settings. Each take is
-    scored for likeness to the original recording and for clicks or breaks. The best two settings get extra takes
-    so that one lucky take doesn't win. The winner is saved and used automatically whenever that language is spoken.
+    Per language, a short sample sentence is spoken with different settings and every take is scored for likeness to
+    the original recording and for clicks or breaks. The search has four steps:
+      1. expression (temp 0.2/0.4/0.7) x quality steps (1/3): six takes
+      2. the expression just below and above the best one
+      3. a pitch correction, if the best take is consistently higher or lower than the original voice
+      4. two extra takes of the two best settings, so one lucky take cannot win
+    The winner is saved and used automatically whenever that language is spoken.
     Returns {language: result}; result = {"tuning", "match", "clean", "rating", "issues", "at"}.
     """
     target = voiceprint(name)
@@ -432,47 +436,74 @@ def tune_languages(name: str, languages: list[str] | None = None, on_progress=la
         raise AppError("no_profile", "The original recording of this voice isn't stored, so it can't be rated.")
     langs = [c for c in (languages or models.current()["languages"]) if c in models.SAMPLES]
     base = {**get_tuning(name), "pitch": 0.0, "clean": 0}
-    per_language = len(MATCH_TRIALS) + 4
+    per_language = len(MATCH_TRIALS) + 2 + 1 + 4
     total, done, out = len(langs) * per_language, 0, {}
-    for code in langs:
+
+    def rating_of(entry) -> float:
+        return sum(rate_clip(m, c) for m, c, _, _ in entry[1]) / len(entry[1])
+
+    for index, code in enumerate(langs):
         text, label = models.SAMPLES[code], models.LANGUAGE_NAMES[code].split(" (")[0]
-        scored = []  # [tuning, [(match, clean, issues), ...]]
 
-        def take(entry) -> None:
+        def take(entry) -> bool:
             nonlocal done
-            wav = synthesize(text, profile=name, tuning=entry[0])[0]
-            entry[1].append(_score_clip(target, wav))
-            done += 1
-            on_progress(done, total, label)
-
-        for temp, steps in MATCH_TRIALS:
-            entry = [clean_tuning({**base, "temp": temp, "steps": steps}), []]
             try:
-                take(entry)
+                wav = synthesize(text, profile=name, tuning=entry[0])[0]
+                entry[1].append(_score_clip(target, wav))
             except AppError:
+                return False
+            finally:
                 done += 1
-                continue
-            scored.append(entry)
+                on_progress(min(done, total), total, label)
+            return True
+
+        def trial(**changes) -> list:
+            entry = [clean_tuning({**base, **changes}), []]
+            return entry if take(entry) else []
+
+        scored = [e for e in (trial(temp=t, steps=st) for t, st in MATCH_TRIALS) if e]
+        if scored:
+            leader = max(scored, key=rating_of)[0]
+            scored += [e for e in (trial(temp=round(min(max(leader["temp"] + d, 0.05), 1.5), 2), steps=leader["steps"])
+                                   for d in (-0.1, 0.1)) if e]
+            best = max(scored, key=rating_of)
+            offsets = [x for _, _, _, x in best[1] if x is not None]
+            shift = -round(float(np.median(offsets)) * 2) / 2 if offsets else 0.0
+            if shift:  # consistently off: speak at the corrected pitch
+                scored += [e for e in [trial(temp=best[0]["temp"], steps=best[0]["steps"], pitch=shift)] if e]
+            for entry in sorted(scored, key=rating_of, reverse=True)[:2]:
+                for _ in range(2):
+                    take(entry)
+        done = (index + 1) * per_language  # the steps that were not needed still count as done
+        on_progress(min(done, total), total, label)
         if not scored:
             continue
-        mean = lambda e: sum(rate_clip(m, c) for m, c, _ in e[1]) / len(e[1])  # noqa: E731
-        scored.sort(key=mean, reverse=True)
-        for entry in scored[:2]:  # a second opinion on the two best
-            for _ in range(2):
-                try:
-                    take(entry)
-                except AppError:
-                    done += 1
-        scored.sort(key=mean, reverse=True)
-        best = scored[0]
-        match = round(sum(m for m, _, _ in best[1]) / len(best[1]))
-        clean = round(sum(c for _, c, _ in best[1]) / len(best[1]))
-        issues = sorted({i for _, _, found in best[1] for i in found})
+        best = max(scored, key=rating_of)
+        match = round(sum(m for m, _, _, _ in best[1]) / len(best[1]))
+        clean = round(sum(c for _, c, _, _ in best[1]) / len(best[1]))
+        issues = sorted({i for _, _, found, _ in best[1] for i in found})
         result = {"tuning": {k: best[0][k] for k in AUTO_KEYS}, "match": match, "clean": clean,
                   "rating": rate_clip(match, clean), "issues": issues, "at": time.time()}
         _save_language_result(name, code, result)
         out[code] = result
+    if out:
+        set_missing_defaults()  # a language nobody was chosen for gets its best voice; chosen ones are kept
     return out
+
+
+def set_missing_defaults() -> list[str]:
+    """Give every language that has no default voice its best-rated voice. Never replaces a choice already made.
+
+    Returns the language codes that got a default.
+    """
+    chosen, names = language_defaults(), [p["name"] for p in list_profiles()]
+    added = []
+    for code in models.current()["languages"]:
+        rated = [(r["rating"], n) for n in names if (r := language_result(n, code))]
+        if code not in chosen and rated:
+            set_language_default(code, max(rated)[1])
+            added.append(code)
+    return added
 
 
 # ---------------------------------------------------------------- default voice per language
@@ -481,7 +512,7 @@ def _defaults_file():
 
 
 def language_defaults() -> dict[str, str]:
-    """{language code: voice name} chosen on the Language Ratings page. Voices that no longer exist are left out."""
+    """{language code: voice name} chosen on the Language Voices page. Voices that no longer exist are left out."""
     try:
         data = json.loads(_defaults_file().read_text())
     except (OSError, ValueError):

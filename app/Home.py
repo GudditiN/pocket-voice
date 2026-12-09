@@ -75,7 +75,7 @@ ss["use_web"] = use_web
 ss["fast"] = fast
 defaults = tts.language_defaults()
 by_language = False
-if defaults:  # chosen on the Language Ratings page
+if defaults:  # chosen on the Language Voices page
     by_language = st.toggle("🌐 Best voice for each language", value=ss.get("by_language", True),
                             help="Speak each reply in the voice you set as default for its language: "
                                  + ", ".join(f"{models.LANGUAGE_NAMES[c].split(' (')[0]}: {v}" for c, v in defaults.items())

@@ -47,7 +47,7 @@ Your recording is measured once and stored. Every AI version is scored against i
 <td width="33%" valign="top">
 
 ### ✨ Auto-tune
-One click tries 16 settings, ranks them by match, and offers the three closest. Every new voice also [tunes itself for each language](#️-per-language-auto-tune-and-ratings) and gets a rating per language.
+One click tries 16 settings, ranks them by match, and offers the three closest. Every new voice also tunes itself for each language.
 
 </td>
 </tr>
@@ -154,13 +154,13 @@ flowchart LR
 | [app/pages/1_Voice_Setup.py](app/pages/1_Voice_Setup.py) | Manage voices: create, test, set default, delete |
 | [app/auth.py](app/auth.py), [scripts/expose.py](scripts/expose.py) | Passwords and permissions; public link for `--expose` |
 | [app/pages/2_Dashboard.py](app/pages/2_Dashboard.py) | System and voice analytics |
-| [app/pages/3_Language_Ratings.py](app/pages/3_Language_Ratings.py) | Rating of every voice in every language; default voice per language |
+| [app/pages/3_Language_Voices.py](app/pages/3_Language_Voices.py) | Choose which voice speaks each language; tune voices that are not tuned |
 | [app/pipeline.py](app/pipeline.py) | One turn: ASR → LLM → TTS, timing, error categories |
 | [app/tts.py](app/tts.py) | PocketTTS model, named voice profiles, tuning |
 | [app/quality.py](app/quality.py) | Recording score and silence trimming |
 | [app/effects.py](app/effects.py) | Pitch, speed and noise cleanup of the spoken audio |
 | [app/similarity.py](app/similarity.py) | Match score between the original recording and the AI voice |
-| [app/glitch.py](app/glitch.py) | Finds clicks, breaks inside words and clipping in spoken audio |
+| [app/glitch.py](app/glitch.py) | Finds clicks, breaks inside words and clipping in spoken audio (used by auto-tune) |
 | [app/asr.py](app/asr.py), [app/llm.py](app/llm.py) | Groq calls (optional local Whisper) and the tool-calling loop |
 | [app/sentences.py](app/sentences.py), [app/player.py](app/player.py) | Cut the streaming answer into sentences; play audio pieces in the browser |
 | [app/cards.py](app/cards.py) | Link cards and pictures shown with an answer |
@@ -186,44 +186,6 @@ Both are CC-BY-4.0: credit the authors if you share the results.
 - **Speech recognition** follows the model: English for `english`, and for `multilingual` either automatic detection or the language you pick.
 - **Answers** are written in the language you used (Hindi in Devanagari), which the voice then speaks.
 - **Choose by ear.** `uv run python scripts/compare_models.py --voice default` speaks the same sentences with each model and prints load time, speed, memory and a match score, and saves the WAVs so you can listen. The match score was calibrated on English, so for Hindi trust your ears.
-
-## 🎚️ Per-language auto-tune and ratings
-
-Some voices sound fine in one language and break up in another. So a voice is tuned **separately for every language the active model speaks**, and each language gets a rating.
-
-**When it runs.** Automatically right after you press **Create voice** (a progress bar shows each language), and any time you press **Tune for all languages** under a voice's **🌐 Language ratings** on Voice Setup. It takes a few minutes per voice. Voices made before this feature are not tuned until you press that button.
-
-**How it tunes**, for each language:
-
-1. A short sample sentence in that language ([`SAMPLES` in app/models.py](app/models.py)) is spoken with 6 combinations of *expression* (`temp` 0.2, 0.4, 0.7) and *quality steps* (1, 3). One take each.
-2. Every take is scored (see below).
-3. The two best combinations get 2 more takes each, so a single lucky take can't win.
-4. The combination with the best average rating is saved for that voice, that language and that model.
-
-Only `temp`, `steps` and `eos_threshold` are chosen automatically. Your own pitch, speed and noise-cleanup choices are left alone, and pitch/cleanup are switched off while testing so the comparison is fair.
-
-**On what basis it tunes.** Each take gets two scores from 0 to 100:
-
-| Score | What it measures | How |
-|---|---|---|
-| **Likeness** | How much the take sounds like your original recording | The take's voiceprint (tone of the sound across frequency bands, plus typical pitch) is compared with the voiceprint stored when the voice was built ([app/similarity.py](app/similarity.py)) |
-| **Clean** | Whether the take breaks up | [app/glitch.py](app/glitch.py) counts **clicks** (a sample far off the smooth line through its neighbours), **dropouts** (dead silence under 0.12 s between speech, i.e. a break inside a word, not a pause) and **clipping** (distortion). Each fault takes points off |
-
-The **rating** is `0.55 × likeness + 0.45 × clean`. A take with clicks or breaks (clean below 60) is capped at 55, however close it sounds. Verdicts: **Excellent** 80+, **Good** 65–79, **Fair** 50–64, **Weak** below 50. A Weak language gets a warning: another recording usually helps more than more tuning.
-
-**How it is used.** When the assistant speaks, the language of the sentence is detected from its script (Latin → English; Devanagari → Hindi, or Marathi if you chose Marathi for speech recognition; Telugu, Tamil, Kannada and Malayalam have their own scripts; mixed text goes to the script with the most letters). The settings saved for that language are used for that sentence. Settings saved by auto-tune take priority over the voice's manual tuning for `temp`, `steps` and `eos_threshold`; delete `languages.json` in the voice folder to go back to the manual values.
-
-**Tune from the Language Ratings page.** Its **Tune voices** section lists every voice with its status (tuned for all languages, partly tuned, or not tuned). **✨ Tune** tunes only the missing languages of that voice (for example after you switch to the multilingual model), **🔁 Re-tune all** redoes every language, and **Tune all voices that need it** does them in one go.
-
-**Choose who speaks which language.** The **🌐 Language Ratings** page shows every voice against every language in one grid. For each language you can pick a default voice (the best-rated ones are listed first), or press **Use the best-rated voice for every language**. On the Assistant page, the **Best voice for each language** switch then speaks each reply in the default voice for its language; languages without a default use the voice picked above. Defaults are saved in `data/voice/language_defaults.json`, follow a voice when it is renamed, and are dropped if the voice is deleted.
-
-**Limits.**
-- It rates the sample sentences, not your real replies, so a language can still stumble on unusual words.
-- The likeness score was calibrated on English and compares tone and pitch, not accent or pronunciation. For Indian languages, listen as well.
-- Fast replies are spoken in pieces; click detection is done on whole test takes, so a join between pieces is not rated.
-- A Hindi sentence is not tuned separately from a Marathi one unless you choose Marathi for speech recognition.
-
----
 
 ## 🔬 About PocketTTS
 
@@ -769,7 +731,7 @@ Installed size on disk is larger than the download and has **not been measured**
 | Voice sample | `data/voice/profiles/<name>/reference.wav` | ≤ 20 s of audio | until you delete it |
 | Voice profile | `…/profile.safetensors` | a few MB (preset voice states are ~6 MB) | until you delete it |
 | Tuning, active voice | `data/voice/tuning.json`, `active.txt` | < 1 KB | until reset |
-| Per-language tuning and ratings | `…/profiles/<name>/languages.json` | < 2 KB | until the voice is deleted or re-tuned |
+| Per-language tuning | `…/profiles/<name>/languages.json` | < 2 KB | until the voice is deleted or re-tuned |
 | Metrics database | `data/metrics.db` | **~5 MB** for 14 days of samples + 1,000 requests (measured with generated data) | samples/errors 14 days; request rows kept |
 | Model cache | `.cache/huggingface` | model files above | until removed |
 | Chat history | browser session memory | n/a | lost on refresh or restart |

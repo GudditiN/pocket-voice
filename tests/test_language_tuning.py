@@ -64,10 +64,12 @@ def test_tune_languages_saves_best_settings_and_they_are_used(monkeypatch):
     result = tts.tune_languages("a", on_progress=lambda d, t, label: seen.append((d, t, label)))
     assert set(result) == {"en", "hi"}
     assert all(r["tuning"]["temp"] == 0.4 and r["rating"] >= 80 for r in result.values())
+    assert all(r["tuning"]["pitch"] == 0.0 for r in result.values())
     assert seen[-1][0] == seen[-1][1] and seen[-1][2] == "Hindi"
     assert tts.get_tuning("a", "hi")["temp"] == 0.4  # picked automatically for Hindi
     assert tts.get_tuning("a")["temp"] == tts.DEFAULT_TUNING["temp"]  # untouched without a language
     assert tts.language_result("a", "te") is None
+    assert tts.language_defaults() == {"en": "a", "hi": "a"}  # best voice became the default
 
 
 def test_tune_languages_needs_the_stored_recording(monkeypatch):
@@ -125,7 +127,7 @@ def test_language_ratings_page_shows_the_grid_and_sets_a_default():
 
     rated("alpha", hi=90, en=70)
     rated("beta", hi=60, en=95)
-    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Ratings.py")
+    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Voices.py")
     at = AppTest.from_file(page, default_timeout=60).run()
     assert not at.exception, at.exception
     # the multilingual model is not active in tests, so only English is offered: pick beta (95) for it
@@ -144,9 +146,37 @@ def test_a_voice_can_be_tuned_from_the_ratings_page(monkeypatch):
     calls = []
     monkeypatch.setattr(tts, "tune_languages", lambda name, languages=None, on_progress=None:
                         calls.append((name, languages)) or {})
-    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Ratings.py")
+    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Voices.py")
     at = AppTest.from_file(page, default_timeout=60).run()
     assert not at.exception, at.exception
     at.button(key="tune_fresh").click().run()
     assert not at.exception, at.exception
     assert calls == [("fresh", ["en"])]  # only English is offered by the model used in tests
+
+
+def test_pitch_is_corrected_when_every_take_is_off(monkeypatch):
+    voice("a")
+    monkeypatch.setattr(models, "current", lambda: {"key": "english", "languages": ["en"]})
+    monkeypatch.setattr(tts, "voiceprint", lambda name: {"p": 1})
+    tried = []
+
+    def fake_synth(text, profile=None, tuning=None):
+        tried.append(tuning["pitch"])
+        return (b"fix" if tuning["pitch"] == -2.0 else b"off"), 1.0
+
+    monkeypatch.setattr(tts, "synthesize", fake_synth)
+    monkeypatch.setattr(similarity, "profile", lambda wav: wav)
+    monkeypatch.setattr(similarity, "compare", lambda t, o: {"score": 90 if o == b"fix" else 55, "semitones":
+                                                             0.0 if o == b"fix" else 2.0})
+    monkeypatch.setattr(glitch, "analyse_wav", lambda wav: {"score": 100, "issues": []})
+    result = tts.tune_languages("a")["en"]
+    assert result["tuning"]["pitch"] == -2.0 and result["match"] == 90 and -2.0 in tried
+
+
+def test_tuning_never_replaces_a_voice_you_chose(monkeypatch):
+    rated("alpha", en=60)
+    rated("beta", en=95)
+    tts.set_language_default("en", "alpha")  # the person chose alpha
+    assert tts.set_missing_defaults() == [] and tts.language_defaults() == {"en": "alpha"}
+    tts.set_language_default("en", None)
+    assert tts.set_missing_defaults() == ["en"] and tts.language_defaults() == {"en": "beta"}
