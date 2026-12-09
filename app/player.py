@@ -21,14 +21,15 @@ _JS = """
   if (!P.ctx) P.ctx = new (w.AudioContext || w.webkitAudioContext)();
   if (P.turn !== m.turn) {
     P.nodes.forEach(n => { try { n.stop(); } catch (e) {} });
-    Object.assign(P, {turn: m.turn, nodes: [], next: 0, filler: null, played: [], chain: Promise.resolve()});
+    Object.assign(P, {turn: m.turn, nodes: [], next: 0, filler: null, played: [], chain: Promise.resolve(), paused: false});
+    P.ctx.resume();
   }
   if (P.seen.has(m.id)) return;
   P.seen.add(m.id);
   const bytes = Uint8Array.from(atob(m.audio), c => c.charCodeAt(0)).buffer;
   P.chain = P.chain.then(async () => {
     if (m.turn !== P.turn) return;
-    await P.ctx.resume();
+    if (!P.paused) await P.ctx.resume();
     const buffer = await P.ctx.decodeAudioData(bytes);
     const source = P.ctx.createBufferSource();
     source.buffer = buffer;
@@ -58,16 +59,52 @@ _UNLOCK = """
     const P = w.pvPlayer || (w.pvPlayer = {ctx: null, turn: null, nodes: [], next: 0, seen: new Set(),
                                            chain: Promise.resolve(), filler: null, played: []});
     if (!P.ctx) P.ctx = new (w.AudioContext || w.webkitAudioContext)();
-    if (P.ctx.state !== "running") P.ctx.resume();
+    if (P.ctx.state !== "running" && !P.paused) P.ctx.resume();
   };
   ["pointerdown", "keydown", "touchstart"].forEach(e => document.addEventListener(e, w.pvUnlock, true));
 })();
 """
 
 
+_CONTROLS = """
+(() => {
+  const w = window, d = document;
+  if (w.pvControls) return;
+  w.pvControls = true;
+  // One floating button: pause or resume the spoken reply. It only changes the audio clock, so the page
+  // is not re-run and the answer keeps being written while the voice is on hold.
+  const b = d.createElement("button");
+  b.type = "button";
+  b.setAttribute("aria-live", "polite");
+  b.style.cssText = "position:fixed;right:24px;bottom:118px;z-index:1000;display:none;align-items:center;gap:8px;" +
+    "height:44px;padding:0 18px;border-radius:999px;border:0;cursor:pointer;font:600 14px Inter,system-ui,sans-serif;" +
+    "background:#4f46e5;color:#fff;box-shadow:0 6px 20px rgba(79,70,229,.4)";
+  const icon = (paused) => paused
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>Resume voice'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>Pause voice';
+  b.onclick = async () => {
+    const P = w.pvPlayer;
+    if (!P || !P.ctx) return;
+    if (P.paused) { P.paused = false; await P.ctx.resume(); }
+    else { P.paused = true; await P.ctx.suspend(); }
+    show();
+  };
+  const show = () => {
+    const P = w.pvPlayer;
+    const live = P && P.ctx && (P.paused || (P.next > P.ctx.currentTime + 0.05));
+    b.style.display = live ? "flex" : "none";
+    b.innerHTML = icon(!!(P && P.paused));
+    b.setAttribute("aria-label", P && P.paused ? "Resume spoken reply" : "Pause spoken reply");
+  };
+  d.body.appendChild(b);
+  setInterval(show, 250);
+})();
+"""
+
+
 def prepare() -> None:
     """Call once per page render, before any audio is pushed."""
-    st.html(f"<script>{_UNLOCK}</script>", unsafe_allow_javascript=True)
+    st.html(f"<script>{_UNLOCK}{_CONTROLS}</script>", unsafe_allow_javascript=True)
 
 
 def push(wav: bytes, turn: str, number: int, kind: str = "speech") -> None:

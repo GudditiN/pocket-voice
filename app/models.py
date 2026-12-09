@@ -133,3 +133,32 @@ def reply_rule() -> str:
     return (f"Answer in the language the user spoke or wrote, if it is one of: {names}. Use that language's own "
             "script (for example Devanagari for Hindi). Mixing English words into Hindi is fine. Keep sentences "
             "short, and write numbers and abbreviations the way they are spoken.")
+
+
+# Unicode blocks that tell the languages apart by their script. Marathi shares Devanagari with Hindi.
+_SCRIPTS = {"te": (0x0C00, 0x0C7F), "ta": (0x0B80, 0x0BFF), "kn": (0x0C80, 0x0CFF), "ml": (0x0D00, 0x0D7F),
+            "hi": (0x0900, 0x097F)}
+
+
+def detect_language(text: str) -> str:
+    """The language a text is mostly written in, by script: Latin is English. Mixed text goes to the larger share.
+
+    Devanagari counts as Marathi only if Marathi is what the user chose for speech recognition.
+    """
+    counts: dict[str, int] = {}
+    for ch in text or "":
+        code = ord(ch)
+        if ch.isascii():
+            if ch.isalpha():
+                counts["en"] = counts.get("en", 0) + 1
+            continue
+        for lang, (lo, hi) in _SCRIPTS.items():
+            if lo <= code <= hi:
+                counts[lang] = counts.get(lang, 0) + 1
+                break
+    if not counts:
+        return "en"
+    best = max(counts, key=counts.get)
+    if best == "hi" and _read("asr_language.txt") == "mr":
+        return "mr"
+    return best

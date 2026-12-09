@@ -38,6 +38,43 @@ def describe(tuning: dict) -> str:
             f"speed ×{tuning['speed']:.2f} · cleanup {effects.CLEAN_LEVELS[tuning['clean']]}")
 
 
+def auto_tune(voice: str) -> dict:
+    """Tune a voice for every language of the active model, with a progress bar. Returns {language: result}."""
+    bar = st.progress(0.0, text="Starting…")
+    return tts.tune_languages(
+        voice, on_progress=lambda done, total, label: bar.progress(min(done / total, 1.0), text=f"Tuning for {label}…"))
+
+
+def language_ratings(voice: str, key: str) -> None:
+    """How well a voice does in each language, and the button that (re)tunes it for all of them."""
+    found = tts.language_results(voice)
+    spoken = models.current()["languages"]
+    if found:
+        rows = [{"Language": models.LANGUAGE_NAMES[c], "Rating": found[c]["rating"] if c in found else None,
+                 "Verdict": tts.rating_label(found[c]["rating"]) if c in found else "not tuned yet",
+                 "Likeness": found[c]["match"] if c in found else None,
+                 "Clean": found[c]["clean"] if c in found else None,
+                 "Notes": ", ".join(found[c]["issues"]) or "no clicks or breaks" if c in found else ""}
+                for c in spoken]
+        st.dataframe(rows, hide_index=True, use_container_width=True, column_config={
+            "Rating": st.column_config.ProgressColumn("Rating", min_value=0, max_value=100, format="%d"),
+            "Likeness": st.column_config.NumberColumn(help="How close the AI voice sounds to your recording (0-100)."),
+            "Clean": st.column_config.NumberColumn(help="100 means no clicks, breaks inside words or distortion.")})
+        weak = [models.LANGUAGE_NAMES[c].split(" (")[0] for c in spoken if c in found and found[c]["rating"] < 50]
+        if weak:
+            st.warning("Weak in: " + ", ".join(weak) + ". Another recording (or a different voice) may do better there.")
+        st.caption("The best settings for each language are saved and used automatically whenever that language is spoken.")
+    else:
+        st.info("Not tuned for this model's languages yet.")
+    if manage and st.button("🔁 Tune for all languages" if found else "✨ Tune for all languages", key=f"autotune_{key}"):
+        try:
+            done = auto_tune(voice)
+            ss["flash"] = f"'{voice}' tuned for {len(done)} language{'s' * (len(done) != 1)}."
+            st.rerun()
+        except AppError as e:
+            st.error(f"{e.message}  \n_Category: `{e.category}`_")
+
+
 # ---------------------------------------------------------------- your voices
 st.subheader("Your voices")
 if not profiles:
@@ -88,6 +125,8 @@ else:
                         tts.delete_profile(name)
                         ss["flash"] = f"Deleted '{name}'."
                         st.rerun()
+        with st.expander("🌐 Language ratings", expanded=False):
+            language_ratings(name, name)
         if test:
             try:
                 with st.spinner(f"Speaking in '{name}'…"):
@@ -228,20 +267,28 @@ if wav and denoise != "off":
         st.error(e.message)
 
 if st.button("Create voice", type="primary", disabled=not (wav and consent and new_name)):
-    with st.spinner("Loading PocketTTS (first run downloads the model) and encoding the voice…"):
-        t = time.perf_counter()
-        try:
+    t = time.perf_counter()
+    try:
+        with st.spinner("Loading PocketTTS (first run downloads the model) and encoding the voice…"):
             res = tts.build_profile(wav, name=new_name, make_active=make_default, denoise=denoise)
-            note = (f" The first {res['duration_s']:.0f}s of speech from the {res['original_s']:.0f}s recording were used."
-                    if res["trimmed"] else "")
-            ss.pop("takes", None)  # the kept recordings are no longer needed
-            ss["tune_next"] = res["name"]
-            ss.pop("compare", None)
-            ss["flash"] = (f"Voice '{res['name']}' saved in {time.perf_counter() - t:.1f}s.{note} "
-                           "Next: choose how it sounds at the bottom of this page.")
-            st.rerun()
+        note = (f" The first {res['duration_s']:.0f}s of speech from the {res['original_s']:.0f}s recording were used."
+                if res["trimmed"] else "")
+        ss.pop("takes", None)  # the kept recordings are no longer needed
+        ss["tune_next"] = res["name"]
+        ss.pop("compare", None)
+        summary = ""
+        try:  # the voice trains itself for every language of the model, no extra click
+            rated = auto_tune(res["name"])
+            if rated:
+                summary = " Rated: " + ", ".join(f"{models.LANGUAGE_NAMES[c].split(' (')[0]} {r['rating']}"
+                                                 for c, r in rated.items()) + "."
         except AppError as e:
-            st.error(f"{e.message}  \n_Category: `{e.category}`_")
+            summary = f" Automatic language tuning did not finish: {e.message}"
+        ss["flash"] = (f"Voice '{res['name']}' saved in {time.perf_counter() - t:.1f}s.{note}{summary} "
+                       "Open “Language ratings” on the voice to see each language.")
+        st.rerun()
+    except AppError as e:
+        st.error(f"{e.message}  \n_Category: `{e.category}`_")
 if not consent and wav:
     st.caption("Tick the consent box to enable voice creation.")
 
