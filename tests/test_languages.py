@@ -84,3 +84,11 @@ def test_each_text_is_spoken_by_its_own_model(monkeypatch):
     assert loaded == ["english"] and spoke[-1] == ("english", "Good morning")
     tts.synthesize("Good evening", profile="a", tuning={})
     assert loaded == ["english"]  # loaded once, then reused
+
+
+def test_the_test_question_exists_in_every_language_and_is_read_as_that_language():
+    assert set(models.TEST_QUESTION) == set(models.LANGUAGE_NAMES)
+    for code, text in models.TEST_QUESTION.items():
+        assert "Docker" in text
+        if code not in ("en", "mr"):  # Marathi shares Devanagari with Hindi
+            assert models.detect_language(text) == code, code

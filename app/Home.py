@@ -95,6 +95,14 @@ with st.sidebar:
                     ss["lang_voices"].pop(code, None)
                 else:
                     ss["lang_voices"][code] = picked
+    with st.expander("🧪 Test the same question in every language", expanded=False):
+        st.caption("One question about Docker, asked in each language. Tap one, then compare how the voice sounds.")
+        ready = bool(voices and s.groq_api_key)
+        for code in models.current()["languages"]:
+            if st.button(models.LANGUAGE_NAMES[code], key=f"test_q_{code}", use_container_width=True, disabled=not ready,
+                         help=models.TEST_QUESTION[code]):
+                ss["pending"] = models.TEST_QUESTION[code]
+                st.rerun()
     st.subheader("Settings")
     if auth.can_manage_voices(s, ss.get("admin", False)):  # visitors on a public link keep the default prompt
         ss["prompt"] = st.text_area("System prompt", ss["prompt"], height=140)
