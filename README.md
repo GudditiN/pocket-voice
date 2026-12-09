@@ -154,7 +154,6 @@ flowchart LR
 | [app/pages/1_Voice_Setup.py](app/pages/1_Voice_Setup.py) | Manage voices: create, test, set default, delete |
 | [app/auth.py](app/auth.py), [scripts/expose.py](scripts/expose.py) | Passwords and permissions; public link for `--expose` |
 | [app/pages/2_Dashboard.py](app/pages/2_Dashboard.py) | System and voice analytics |
-| [app/pages/3_Language_Voices.py](app/pages/3_Language_Voices.py) | Choose which voice speaks each language; tune voices that are not tuned |
 | [app/pipeline.py](app/pipeline.py) | One turn: ASR → LLM → TTS, timing, error categories |
 | [app/tts.py](app/tts.py) | PocketTTS model, named voice profiles, tuning |
 | [app/quality.py](app/quality.py) | Recording score and silence trimming |
@@ -183,6 +182,7 @@ Switch the voice model from the app (**Voice Setup → 🌐 Voice model**, or th
 Both are CC-BY-4.0: credit the authors if you share the results.
 
 - **Your voices carry over.** Each voice keeps its recording; the first time a voice speaks with a new model, its recording is encoded for that model automatically (a few seconds). Replacing a voice discards the other models' versions.
+- **English stays on the English model.** With **multilingual** chosen, plain English replies are spoken by the official English model (the multilingual one is weaker at English) and everything with Indian-script letters, including mixed sentences, by the multilingual one. Both load when first needed, so both are held in memory; the first English sentence after choosing multilingual pauses once to load it and encode your voice for it.
 - **Speech recognition** follows the model: English for `english`, and for `multilingual` either automatic detection or the language you pick.
 - **Answers** are written in the language you used (Hindi in Devanagari), which the voice then speaks.
 - **Choose by ear.** `uv run python scripts/compare_models.py --voice default` speaks the same sentences with each model and prints load time, speed, memory and a match score, and saves the WAVs so you can listen. The match score was calibrated on English, so for Hindi trust your ears.

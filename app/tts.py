@@ -48,6 +48,8 @@ _lock = threading.Lock()  # PocketTTS is not assumed thread-safe: one synthesis 
 _model = None
 _model_key = None  # which entry of models.MODELS is loaded
 _states: dict[str, tuple[float, object]] = {}  # profile name -> (file mtime, loaded voice state)
+_extra: dict[str, object] = {}  # other models loaded on demand (English text with the multilingual model chosen)
+_extra_states: dict[tuple[str, str], tuple[float, object]] = {}  # (model key, profile name) -> (mtime, state)
 last_timings: dict[str, float] = {}
 
 
@@ -173,9 +175,9 @@ def split_for_model(text: str, count, budget: int) -> list[str]:
     return pieces
 
 
-def _spoken_chunks(model, state, text: str):
+def _spoken_chunks(model, state, text: str, key: str | None = None):
     """The model's audio for a text, piece by piece. Models that need short pieces get them; English is untouched."""
-    budget = models.current().get("max_tokens")
+    budget = models.MODELS[key or models.active_key()].get("max_tokens")
     if not budget:
         yield from model.generate_audio_stream(state, text)
         return
@@ -186,12 +188,22 @@ def _spoken_chunks(model, state, text: str):
         yield from model.generate_audio_stream(state, piece, max_tokens=budget)
 
 
-def _get_model():
+def _get_model(key: str | None = None):
+    """The loaded model: the active one, or (with `key`) another one, loaded the first time it is needed."""
     global _model, _model_key
+    if key is not None and key != models.active_key():
+        if key not in _extra:
+            _extra[key] = _load_model(key)
+        return _extra[key]
     if _model is None:
         _model_key = models.active_key()
         _model = _load_model(_model_key)
     return _model
+
+
+def _model_for(key: str):
+    """_get_model for a routed key, keeping the plain call for the active model."""
+    return _get_model() if key == models.active_key() else _get_model(key)
 
 
 def switch_model(key: str) -> None:
@@ -203,8 +215,12 @@ def switch_model(key: str) -> None:
         return
     fresh = _load_model(key)  # may take minutes the first time (download); the old model keeps working meanwhile
     with _lock:
+        if _model is not None and _model_key and _model_key != key:
+            _extra[_model_key] = _model  # keep it: English text is still spoken by the English model
+        _extra.pop(key, None)
         _model, _model_key = fresh, key
         _states.clear()  # a voice state belongs to the model that made it
+        _extra_states.clear()
         models.set_active_key(key)
 
 
@@ -512,7 +528,7 @@ def _defaults_file():
 
 
 def language_defaults() -> dict[str, str]:
-    """{language code: voice name} chosen on the Language Voices page. Voices that no longer exist are left out."""
+    """{language code: voice name} set automatically after tuning. Voices that no longer exist are left out."""
     try:
         data = json.loads(_defaults_file().read_text())
     except (OSError, ValueError):
@@ -558,10 +574,11 @@ def _state_name(key: str) -> str:
     return "profile.safetensors" if key == models.DEFAULT else f"profile.{key}.safetensors"
 
 
-def _paths(name: str):
-    """(voice folder, recording, saved voice state for the active model). Each model keeps its own state file."""
+def _paths(name: str, key: str | None = None):
+    """(voice folder, recording, saved voice state for a model, the active one by default). Each model keeps its
+    own state file."""
     d = get_settings().profiles_dir / name
-    return d, d / "reference.wav", d / _state_name(models.active_key())
+    return d, d / "reference.wav", d / _state_name(key or models.active_key())
 
 
 def _has_voice(name: str) -> bool:
@@ -697,14 +714,14 @@ def build_profile(wav_bytes: bytes, name: str = "default", make_active: bool = T
             "quality": facts and facts["quality"], "ceiling": facts and facts["ceiling"]}
 
 
-def _encode_from_recording(name: str) -> None:
-    """Make the active model's voice state for an existing voice from its stored recording (once)."""
-    _, ref, prof = _paths(name)
+def _encode_from_recording(name: str, key: str | None = None) -> None:
+    """Make a model's voice state (the active one's by default) for an existing voice from its recording (once)."""
+    _, ref, prof = _paths(name, key)
     tmp = prof.with_suffix(".tmp")
     try:
         from pocket_tts import export_model_state
 
-        state = _get_model().get_state_for_audio_prompt(str(ref))
+        state = _model_for(key or models.active_key()).get_state_for_audio_prompt(str(ref))
         export_model_state(state, str(tmp))
         os.replace(tmp, prof)
         os.chmod(prof, 0o600)
@@ -712,28 +729,32 @@ def _encode_from_recording(name: str) -> None:
         raise
     except Exception as e:
         tmp.unlink(missing_ok=True)
-        raise _explain(f"Could not prepare the voice '{name}' for the {models.current()['label']} model", e) from e
+        label = models.MODELS[key or models.active_key()]["label"]
+        raise _explain(f"Could not prepare the voice '{name}' for the {label} model", e) from e
 
 
-def _load_state(name: str):
-    """Load a saved voice state from disk (cached; reloaded if the file changes)."""
-    _, ref, prof = _paths(name)
+def _load_state(name: str, key: str | None = None):
+    """Load a saved voice state from disk (cached; reloaded if the file changes). key: a model other than the
+    active one (the voice is encoded for it from its recording the first time)."""
+    other = key is not None and key != models.active_key()
+    _, ref, prof = _paths(name, key)
     if not prof.exists():
         if not ref.exists():
             raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
-        _encode_from_recording(name)  # a voice made with another model: encode its recording for this one
+        _encode_from_recording(name, key)  # a voice made with another model: encode its recording for this one
     mtime = prof.stat().st_mtime
-    cached = _states.get(name)
+    cache, slot = (_extra_states, (key, name)) if other else (_states, name)
+    cached = cache.get(slot)
     if cached is None or cached[0] != mtime:
-        model = _get_model()
+        model = _model_for(key) if other else _get_model()
         t = time.perf_counter()
         try:
             state = model.get_state_for_audio_prompt(str(prof))
         except Exception as e:
             raise AppError("tts", f"Could not load the saved voice profile (re-create it): {e}") from e
-        _states[name] = (mtime, state)
+        cache[slot] = (mtime, state)
         last_timings["profile_load_s"] = time.perf_counter() - t
-    return _states[name][1]
+    return cache[slot][1]
 
 
 def reference_wav(name: str) -> bytes | None:
@@ -821,6 +842,8 @@ def rename_profile(old: str, new: str) -> str:
     with _lock:
         os.replace(_paths(old)[0], _paths(new)[0])
         _states.pop(old, None)
+        for slot in [k for k in _extra_states if k[1] == old]:
+            _extra_states.pop(slot, None)
     for code in moved:
         set_language_default(code, new)
     if was_active:
@@ -837,6 +860,8 @@ def delete_profile(name: str | None = None) -> None:
     with _lock:
         shutil.rmtree(d, ignore_errors=True)
         _states.pop(name, None)
+        for slot in [k for k in _extra_states if k[1] == name]:
+            _extra_states.pop(slot, None)
 
 
 # ---------------------------------------------------------------- synthesis
@@ -850,15 +875,16 @@ def synthesize_stream(text: str, profile: str | None = None, tuning: dict | None
     if not name:
         raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
     t = clean_tuning(tuning) if tuning is not None else get_tuning(name, models.detect_language(text))
+    key = models.route(text)  # English text: the official English model; other languages: the multilingual one
     with _lock:
-        state = _load_state(name)
-        model = _get_model()
+        state = _load_state(name) if key == models.active_key() else _load_state(name, key)
+        model = _model_for(key)
         model.temp, model.sampler_decode_steps, model.eos_threshold = t["temp"], t["steps"], t["eos_threshold"]
         rate = int(model.sample_rate)
         shaping = effects.active(t)  # effects need the whole sentence: pieces processed alone would click
         held, size, wanted = [], 0, float("inf") if shaping else first_chunk_s * rate
         try:
-            for piece in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS]):
+            for piece in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS], key):
                 samples = np.asarray(piece.detach().cpu().numpy() if hasattr(piece, "detach") else piece,
                                      dtype=np.float32).reshape(-1)
                 held.append(samples)
@@ -937,16 +963,17 @@ def synthesize(text: str, profile: str | None = None, tuning: dict | None = None
     if not name:
         raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
     t = clean_tuning(tuning) if tuning is not None else get_tuning(name, models.detect_language(text))
+    key = models.route(text)
     with _lock:
-        state = _load_state(name)
-        model = _get_model()
+        state = _load_state(name) if key == models.active_key() else _load_state(name, key)
+        model = _model_for(key)
         model.temp = t["temp"]
         model.sampler_decode_steps = t["steps"]
         model.eos_threshold = t["eos_threshold"]
         try:
-            if models.current().get("max_tokens"):
+            if models.MODELS[key].get("max_tokens"):
                 audio = [np.asarray(c.detach().cpu().numpy() if hasattr(c, "detach") else c, dtype=np.float32).reshape(-1)
-                         for c in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS])]
+                         for c in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS], key)]
                 audio = np.concatenate(audio)
             else:
                 audio = model.generate_audio(state, text[:MAX_TEXT_CHARS])

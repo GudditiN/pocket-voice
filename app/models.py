@@ -162,3 +162,15 @@ def detect_language(text: str) -> str:
     if best == "hi" and _read("asr_language.txt") == "mr":
         return "mr"
     return best
+
+
+def route(text: str) -> str:
+    """Which model should speak a text. With the multilingual model chosen, plain English goes to the official
+    English model (the multilingual one is weaker at English); anything with Indian-script letters goes to the
+    multilingual one. With the English model chosen, it always speaks.
+    """
+    chosen = active_key()
+    if chosen != "multilingual":
+        return chosen
+    indic = any(not ch.isascii() and any(lo <= ord(ch) <= hi for lo, hi in _SCRIPTS.values()) for ch in text or "")
+    return "multilingual" if indic else "english"

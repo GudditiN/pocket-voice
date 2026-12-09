@@ -55,8 +55,8 @@ def language_status(voice: str, key: str) -> None:
     elif todo:
         st.caption("Tuned automatically. Missing: " + ", ".join(models.LANGUAGE_NAMES[c].split(" (")[0] for c in todo))
     else:
-        st.caption(f"✅ Tuned automatically for all {len(spoken)} languages. Choose who speaks which on the "
-                   "**Language Voices** page.")
+        st.caption(f"✅ Tuned automatically for all {len(spoken)} languages. The best voice for each "
+                   "language is used automatically in the Assistant.")
     if manage and todo and st.button("✨ Tune for all languages", key=f"autotune_{key}"):
         try:
             done = auto_tune(voice)

@@ -118,42 +118,6 @@ def test_turn_uses_the_language_default_voice(monkeypatch):
     assert result.status == "success" and used == ["b"] and result.voice == "b"
     used.clear()
     assert pipeline.run_turn(None, [], None, text="hi", profile="a").voice == "a"  # off: the chosen voice
-
-
-def test_language_ratings_page_shows_the_grid_and_sets_a_default():
-    from pathlib import Path
-
-    from streamlit.testing.v1 import AppTest
-
-    rated("alpha", hi=90, en=70)
-    rated("beta", hi=60, en=95)
-    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Voices.py")
-    at = AppTest.from_file(page, default_timeout=60).run()
-    assert not at.exception, at.exception
-    # the multilingual model is not active in tests, so only English is offered: pick beta (95) for it
-    box = next(b for b in at.selectbox if b.key == "default_en")
-    box.select("beta").run()
-    assert not at.exception, at.exception
-    assert tts.language_defaults() == {"en": "beta"}
-
-
-def test_a_voice_can_be_tuned_from_the_ratings_page(monkeypatch):
-    from pathlib import Path
-
-    from streamlit.testing.v1 import AppTest
-
-    voice("fresh")  # never tuned
-    calls = []
-    monkeypatch.setattr(tts, "tune_languages", lambda name, languages=None, on_progress=None:
-                        calls.append((name, languages)) or {})
-    page = str(Path(__file__).resolve().parent.parent / "app" / "pages" / "3_Language_Voices.py")
-    at = AppTest.from_file(page, default_timeout=60).run()
-    assert not at.exception, at.exception
-    at.button(key="tune_fresh").click().run()
-    assert not at.exception, at.exception
-    assert calls == [("fresh", ["en"])]  # only English is offered by the model used in tests
-
-
 def test_pitch_is_corrected_when_every_take_is_off(monkeypatch):
     voice("a")
     monkeypatch.setattr(models, "current", lambda: {"key": "english", "languages": ["en"]})
@@ -180,3 +144,47 @@ def test_tuning_never_replaces_a_voice_you_chose(monkeypatch):
     assert tts.set_missing_defaults() == [] and tts.language_defaults() == {"en": "alpha"}
     tts.set_language_default("en", None)
     assert tts.set_missing_defaults() == ["en"] and tts.language_defaults() == {"en": "beta"}
+
+
+def test_english_goes_to_the_english_model_when_multilingual_is_chosen(monkeypatch):
+    monkeypatch.setattr(models, "active_key", lambda: "multilingual")
+    assert models.route("Hello, how are you?") == "english"
+    assert models.route("नमस्ते दोस्त") == "multilingual"
+    assert models.route("Hello, नमस्ते") == "multilingual"  # mixed text needs the model that reads Indian scripts
+    monkeypatch.setattr(models, "active_key", lambda: "english")
+    assert models.route("नमस्ते") == "english"  # the English model chosen: it always speaks
+
+
+def test_each_text_is_spoken_by_its_own_model(monkeypatch):
+    voice("a")
+    monkeypatch.setattr(models, "active_key", lambda: "multilingual")
+    monkeypatch.setattr(tts, "_extra", {})
+    monkeypatch.setattr(tts, "_extra_states", {})
+    loaded, spoke = [], []
+
+    class Fake:
+        sample_rate = 24000
+
+        def __init__(self, key):
+            self.key = key
+
+        def generate_audio(self, state, text):
+            spoke.append((self.key, text))
+            return np.zeros(2400, dtype=np.float32)
+
+        def generate_audio_stream(self, state, text, max_tokens=None):
+            yield np.zeros(2400, dtype=np.float32)
+
+        def get_state_for_audio_prompt(self, path):
+            return "state"
+
+    monkeypatch.setattr(tts, "_model", Fake("multilingual"))
+    monkeypatch.setattr(tts, "_model_key", "multilingual")
+    monkeypatch.setattr(tts, "_load_model", lambda key: loaded.append(key) or Fake(key))
+    monkeypatch.setattr(tts, "_encode_from_recording", lambda name, key=None: (tts._paths(name, key)[2].write_bytes(b"x")))
+    monkeypatch.setattr("pocket_tts.export_model_state", lambda *a, **k: None, raising=False)
+    tts._states["a"] = (tts._paths("a")[2].stat().st_mtime if tts._paths("a")[2].exists() else 0, "state")
+    tts.synthesize("Good morning", profile="a", tuning={})
+    assert loaded == ["english"] and spoke[-1] == ("english", "Good morning")
+    tts.synthesize("Good evening", profile="a", tuning={})
+    assert loaded == ["english"]  # loaded once, then reused
