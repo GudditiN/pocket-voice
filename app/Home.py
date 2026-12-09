@@ -74,27 +74,31 @@ with st.container(key="pv-toolbar"):
                          help="Start talking while the answer is still being written.")
 ss["use_web"] = use_web
 ss["fast"] = fast
-ss.setdefault("lang_voices", {})  # {language code: voice}, picked by this visitor for their own session
 with st.container(key="pvsound-unlock"):  # replies are played by the browser player, fast or not
     player.prepare()
 
+lang_voices = store.language_voices()  # {language code: voice}, saved in the database
 with st.sidebar:
     with st.expander("🌐 Voice model & language", expanded=False):
         ui.model_switcher("home", compact=True)
     if len(voices) > 1 and len(models.current()["languages"]) > 1:
         with st.expander("🗣️ Voice for each language", expanded=False):
-            st.caption("Some voices sound worse in some languages. Pick the voice you like best for each one. "
-                       "Languages left on the first choice use the voice picked above.")
+            can_pick = auth.can_manage_voices(s, ss.get("admin", False))
+            st.caption("Some voices sound worse in some languages. Pick the voice you like best for each one; it is "
+                       "saved. Languages left on *Same as above* use the voice picked above."
+                       + ("" if can_pick else " Only the admin can change these on a shared link."))
             same = "Same as above"
             for code in models.current()["languages"]:
-                current = ss["lang_voices"].get(code)
+                current = lang_voices.get(code)
                 options = [same, *voices]
                 picked = st.selectbox(models.LANGUAGE_NAMES[code], options, key=f"lang_voice_{code}",
-                                      index=options.index(current) if current in voices else 0)
-                if picked == same:
-                    ss["lang_voices"].pop(code, None)
-                else:
-                    ss["lang_voices"][code] = picked
+                                      index=options.index(current) if current in voices else 0, disabled=not can_pick)
+                if can_pick and picked != (current if current in voices else same):
+                    store.set_language_voice(code, None if picked == same else picked)
+                    if picked == same:
+                        lang_voices.pop(code, None)
+                    else:
+                        lang_voices[code] = picked
     with st.expander("🧪 Test the same question in every language", expanded=False):
         st.caption("One question about Docker, asked in each language. Tap one, then compare how the voice sounds.")
         ready = bool(voices and s.groq_api_key)
@@ -242,7 +246,7 @@ def process(audio_bytes=None, text=None):
             audio_bytes, ss["history"], ss["prompt"], text=text, profile=voice, use_web=use_web,
             on_status=on_status,
             on_audio=say if fast else None, on_text=show_text, on_question=question_slot.write,
-            voices=ss["lang_voices"], controls=controls,
+            voices=lang_voices, controls=controls,
         )
         if result.status != "success":
             if not writing["started"]:
