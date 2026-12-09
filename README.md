@@ -47,7 +47,7 @@ Your recording is measured once and stored. Every AI version is scored against i
 <td width="33%" valign="top">
 
 ### ✨ Auto-tune
-One click tries 16 settings, ranks them by match, and offers the three closest. Every new voice also tunes itself for each language.
+One click tries 16 settings, ranks them by match, and offers the three closest.
 
 </td>
 </tr>
@@ -159,7 +159,6 @@ flowchart LR
 | [app/quality.py](app/quality.py) | Recording score and silence trimming |
 | [app/effects.py](app/effects.py) | Pitch, speed and noise cleanup of the spoken audio |
 | [app/similarity.py](app/similarity.py) | Match score between the original recording and the AI voice |
-| [app/glitch.py](app/glitch.py) | Finds clicks, breaks inside words and clipping in spoken audio (used by auto-tune) |
 | [app/asr.py](app/asr.py), [app/llm.py](app/llm.py) | Groq calls (optional local Whisper) and the tool-calling loop |
 | [app/sentences.py](app/sentences.py), [app/player.py](app/player.py) | Cut the streaming answer into sentences; play audio pieces in the browser |
 | [app/cards.py](app/cards.py) | Link cards and pictures shown with an answer |
@@ -182,6 +181,7 @@ Switch the voice model from the app (**Voice Setup → 🌐 Voice model**, or th
 Both are CC-BY-4.0: credit the authors if you share the results.
 
 - **Your voices carry over.** Each voice keeps its recording; the first time a voice speaks with a new model, its recording is encoded for that model automatically (a few seconds). Replacing a voice discards the other models' versions.
+- **Pick a voice per language.** Some voices sound worse in some languages. In the Assistant sidebar, **🗣️ Voice for each language** lets you choose which voice speaks each language yourself; languages left on *Same as above* use the voice picked at the top. The choice is yours alone for the session.
 - **English stays on the English model.** With **multilingual** chosen, plain English replies are spoken by the official English model (the multilingual one is weaker at English) and everything with Indian-script letters, including mixed sentences, by the multilingual one. Both load when first needed, so both are held in memory; the first English sentence after choosing multilingual pauses once to load it and encode your voice for it.
 - **Speech recognition** follows the model: English for `english`, and for `multilingual` either automatic detection or the language you pick.
 - **Answers** are written in the language you used (Hindi in Devanagari), which the voice then speaks.
@@ -731,7 +731,6 @@ Installed size on disk is larger than the download and has **not been measured**
 | Voice sample | `data/voice/profiles/<name>/reference.wav` | ≤ 20 s of audio | until you delete it |
 | Voice profile | `…/profile.safetensors` | a few MB (preset voice states are ~6 MB) | until you delete it |
 | Tuning, active voice | `data/voice/tuning.json`, `active.txt` | < 1 KB | until reset |
-| Per-language tuning | `…/profiles/<name>/languages.json` | < 2 KB | until the voice is deleted or re-tuned |
 | Metrics database | `data/metrics.db` | **~5 MB** for 14 days of samples + 1,000 requests (measured with generated data) | samples/errors 14 days; request rows kept |
 | Model cache | `.cache/huggingface` | model files above | until removed |
 | Chat history | browser session memory | n/a | lost on refresh or restart |

@@ -21,7 +21,6 @@ import numpy as np
 
 import effects
 import models
-import glitch
 import similarity
 from audio import SILENCE_RMS, float_to_wav, normalize_wav, reduce_noise, to_dbfs, trim_wav, wav_info
 from config import get_settings
@@ -253,11 +252,10 @@ def _read_tuning(path) -> dict:
     return values if isinstance(values, dict) else {}
 
 
-def get_tuning(voice: str | None = None, language: str | None = None) -> dict:
+def get_tuning(voice: str | None = None) -> dict:
     """Settings used for speech. Per setting, the first of these that has it wins:
 
-    what auto-tune found for this voice in this language (expression, quality, end-of-speech only), the voice's own
-    choice (made on Voice Setup), .env, the shared saved file, the default.
+    the voice's own choice (made on Voice Setup), .env, the shared saved file, the default.
     """
     values = _read_tuning(get_settings().tuning_path)
     for key, var in ENV_TUNING.items():
@@ -274,9 +272,6 @@ def get_tuning(voice: str | None = None, language: str | None = None) -> dict:
             log.warning("Ignoring %s: not a number", var)
     if voice:
         values.update(_read_tuning(_tuning_file(voice)))
-        found = language_result(voice, language) if language else None
-        if found:
-            values.update(found["tuning"])
     return clean_tuning(values)
 
 
@@ -376,190 +371,14 @@ def closest_settings(text: str, name: str, runs: int = 2, on_progress=lambda don
     return results
 
 
-# ---------------------------------------------------------------- per-language auto-tune
-AUTO_KEYS = ("temp", "steps", "eos_threshold", "pitch")  # what auto-tune decides; speed and cleanup stay the user's
+# ---------------------------------------------------------------- a voice chosen per language
+def voice_for(text: str, fallback: str | None = None, chosen: dict | None = None) -> str | None:
+    """The voice to speak a text: the one picked for its language in `chosen` ({language code: voice}), else `fallback`.
 
-
-def rate_clip(match: int, clean: int) -> int:
-    """One 0-100 rating for a spoken sample: how much it sounds like the voice, and how clean it is.
-
-    A clip with clicks or breaks inside words is held at 55 or below, however close it sounds.
+    A picked voice that no longer exists is ignored.
     """
-    rating = round(0.55 * match + 0.45 * clean)
-    return min(rating, 55) if clean < 60 else rating
-
-
-def rating_label(rating: int) -> str:
-    return "Excellent" if rating >= 80 else "Good" if rating >= 65 else "Fair" if rating >= 50 else "Weak"
-
-
-def _languages_file(name: str):
-    return _paths(name)[0] / "languages.json"
-
-
-def _read_languages(name: str) -> dict:
-    try:
-        data = json.loads(_languages_file(name).read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def language_results(name: str) -> dict[str, dict]:
-    """What auto-tune found for a voice with the active model, by language code."""
-    found = _read_languages(name).get(models.active_key(), {})
-    return found if isinstance(found, dict) else {}
-
-
-def language_result(name: str, language: str | None) -> dict | None:
-    result = language_results(name).get(language or "")
-    return result if isinstance(result, dict) and isinstance(result.get("tuning"), dict) else None
-
-
-def _save_language_result(name: str, language: str, result: dict) -> None:
-    data = _read_languages(name)
-    data.setdefault(models.active_key(), {})[language] = result
-    path = _languages_file(name)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    os.replace(tmp, path)
-
-
-def _score_clip(target: dict, wav: bytes) -> tuple[int, int, list[str], float | None]:
-    """(match to the voice, cleanliness, problems found, pitch difference in semitones) for one spoken clip."""
-    try:
-        match = similarity.compare(target, similarity.profile(wav))
-    except AppError:  # too little speech to measure the voice
-        match = {"score": 0}
-    faults = glitch.analyse_wav(wav)
-    return match["score"], faults["score"], faults["issues"], match.get("semitones")
-
-
-def tune_languages(name: str, languages: list[str] | None = None, on_progress=lambda done, total, label: None) -> dict:
-    """Find the best settings for each language the active model speaks, and rate how well the voice does in it.
-
-    Per language, a short sample sentence is spoken with different settings and every take is scored for likeness to
-    the original recording and for clicks or breaks. The search has four steps:
-      1. expression (temp 0.2/0.4/0.7) x quality steps (1/3): six takes
-      2. the expression just below and above the best one
-      3. a pitch correction, if the best take is consistently higher or lower than the original voice
-      4. two extra takes of the two best settings, so one lucky take cannot win
-    The winner is saved and used automatically whenever that language is spoken.
-    Returns {language: result}; result = {"tuning", "match", "clean", "rating", "issues", "at"}.
-    """
-    target = voiceprint(name)
-    if target is None:
-        raise AppError("no_profile", "The original recording of this voice isn't stored, so it can't be rated.")
-    langs = [c for c in (languages or models.current()["languages"]) if c in models.SAMPLES]
-    base = {**get_tuning(name), "pitch": 0.0, "clean": 0}
-    per_language = len(MATCH_TRIALS) + 2 + 1 + 4
-    total, done, out = len(langs) * per_language, 0, {}
-
-    def rating_of(entry) -> float:
-        return sum(rate_clip(m, c) for m, c, _, _ in entry[1]) / len(entry[1])
-
-    for index, code in enumerate(langs):
-        text, label = models.SAMPLES[code], models.LANGUAGE_NAMES[code].split(" (")[0]
-
-        def take(entry) -> bool:
-            nonlocal done
-            try:
-                wav = synthesize(text, profile=name, tuning=entry[0])[0]
-                entry[1].append(_score_clip(target, wav))
-            except AppError:
-                return False
-            finally:
-                done += 1
-                on_progress(min(done, total), total, label)
-            return True
-
-        def trial(**changes) -> list:
-            entry = [clean_tuning({**base, **changes}), []]
-            return entry if take(entry) else []
-
-        scored = [e for e in (trial(temp=t, steps=st) for t, st in MATCH_TRIALS) if e]
-        if scored:
-            leader = max(scored, key=rating_of)[0]
-            scored += [e for e in (trial(temp=round(min(max(leader["temp"] + d, 0.05), 1.5), 2), steps=leader["steps"])
-                                   for d in (-0.1, 0.1)) if e]
-            best = max(scored, key=rating_of)
-            offsets = [x for _, _, _, x in best[1] if x is not None]
-            shift = -round(float(np.median(offsets)) * 2) / 2 if offsets else 0.0
-            if shift:  # consistently off: speak at the corrected pitch
-                scored += [e for e in [trial(temp=best[0]["temp"], steps=best[0]["steps"], pitch=shift)] if e]
-            for entry in sorted(scored, key=rating_of, reverse=True)[:2]:
-                for _ in range(2):
-                    take(entry)
-        done = (index + 1) * per_language  # the steps that were not needed still count as done
-        on_progress(min(done, total), total, label)
-        if not scored:
-            continue
-        best = max(scored, key=rating_of)
-        match = round(sum(m for m, _, _, _ in best[1]) / len(best[1]))
-        clean = round(sum(c for _, c, _, _ in best[1]) / len(best[1]))
-        issues = sorted({i for _, _, found, _ in best[1] for i in found})
-        result = {"tuning": {k: best[0][k] for k in AUTO_KEYS}, "match": match, "clean": clean,
-                  "rating": rate_clip(match, clean), "issues": issues, "at": time.time()}
-        _save_language_result(name, code, result)
-        out[code] = result
-    if out:
-        set_missing_defaults()  # a language nobody was chosen for gets its best voice; chosen ones are kept
-    return out
-
-
-def set_missing_defaults() -> list[str]:
-    """Give every language that has no default voice its best-rated voice. Never replaces a choice already made.
-
-    Returns the language codes that got a default.
-    """
-    chosen, names = language_defaults(), [p["name"] for p in list_profiles()]
-    added = []
-    for code in models.current()["languages"]:
-        rated = [(r["rating"], n) for n in names if (r := language_result(n, code))]
-        if code not in chosen and rated:
-            set_language_default(code, max(rated)[1])
-            added.append(code)
-    return added
-
-
-# ---------------------------------------------------------------- default voice per language
-def _defaults_file():
-    return get_settings().voice_dir / "language_defaults.json"
-
-
-def language_defaults() -> dict[str, str]:
-    """{language code: voice name} set automatically after tuning. Voices that no longer exist are left out."""
-    try:
-        data = json.loads(_defaults_file().read_text())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {code: name for code, name in data.items() if code in models.LANGUAGE_NAMES and isinstance(name, str)
-            and profile_exists(name)}
-
-
-def set_language_default(language: str, name: str | None) -> None:
-    """Make a voice the default for one language (name=None clears it)."""
-    if language not in models.LANGUAGE_NAMES:
-        raise AppError("bad_input", f"Unknown language {language!r}.")
-    if name is not None and not profile_exists(name):
-        raise AppError("no_profile", f"There is no profile named {name!r}.")
-    data = language_defaults()
-    if name is None:
-        data.pop(language, None)
-    else:
-        data[language] = name
-    path = _defaults_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    os.replace(tmp, path)
-
-
-def voice_for(text: str, fallback: str | None = None) -> str | None:
-    """The voice to speak a text: the default chosen for its language, else `fallback`."""
-    return language_defaults().get(models.detect_language(text)) or fallback
+    name = (chosen or {}).get(models.detect_language(text))
+    return name if name and profile_exists(name) else fallback
 
 
 # ---------------------------------------------------------------- profiles
@@ -838,14 +657,11 @@ def rename_profile(old: str, new: str) -> str:
     if _paths(new)[0].exists():
         raise AppError("bad_audio", f"A voice called {new!r} already exists. Pick another name.")
     was_active = active_profile() == old
-    moved = [code for code, voice in language_defaults().items() if voice == old]
     with _lock:
         os.replace(_paths(old)[0], _paths(new)[0])
         _states.pop(old, None)
         for slot in [k for k in _extra_states if k[1] == old]:
             _extra_states.pop(slot, None)
-    for code in moved:
-        set_language_default(code, new)
     if was_active:
         set_active(new)
     return new
@@ -874,7 +690,7 @@ def synthesize_stream(text: str, profile: str | None = None, tuning: dict | None
     name = profile or active_profile()
     if not name:
         raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
-    t = clean_tuning(tuning) if tuning is not None else get_tuning(name, models.detect_language(text))
+    t = clean_tuning(tuning) if tuning is not None else get_tuning(name)
     key = models.route(text)  # English text: the official English model; other languages: the multilingual one
     with _lock:
         state = _load_state(name) if key == models.active_key() else _load_state(name, key)
@@ -962,7 +778,7 @@ def synthesize(text: str, profile: str | None = None, tuning: dict | None = None
     name = profile or active_profile()
     if not name:
         raise AppError("no_profile", "No voice profile yet. Create one on the Voice Setup page.")
-    t = clean_tuning(tuning) if tuning is not None else get_tuning(name, models.detect_language(text))
+    t = clean_tuning(tuning) if tuning is not None else get_tuning(name)
     key = models.route(text)
     with _lock:
         state = _load_state(name) if key == models.active_key() else _load_state(name, key)

@@ -38,34 +38,6 @@ def describe(tuning: dict) -> str:
             f"speed ×{tuning['speed']:.2f} · cleanup {effects.CLEAN_LEVELS[tuning['clean']]}")
 
 
-def auto_tune(voice: str) -> dict:
-    """Tune a voice for every language of the active model, with a progress bar. Returns {language: result}."""
-    bar = st.progress(0.0, text="Starting…")
-    return tts.tune_languages(
-        voice, on_progress=lambda done, total, label: bar.progress(min(done / total, 1.0), text=f"Tuning for {label}…"))
-
-
-def language_status(voice: str, key: str) -> None:
-    """Whether a voice is tuned for the active model's languages, and the button that tunes the missing ones."""
-    found = tts.language_results(voice)
-    spoken = models.current()["languages"]
-    todo = [c for c in spoken if c not in found]
-    if not found:
-        st.info("Not tuned for this model's languages yet.")
-    elif todo:
-        st.caption("Tuned automatically. Missing: " + ", ".join(models.LANGUAGE_NAMES[c].split(" (")[0] for c in todo))
-    else:
-        st.caption(f"✅ Tuned automatically for all {len(spoken)} languages. The best voice for each "
-                   "language is used automatically in the Assistant.")
-    if manage and todo and st.button("✨ Tune for all languages", key=f"autotune_{key}"):
-        try:
-            done = auto_tune(voice)
-            ss["flash"] = f"'{voice}' tuned for {len(done)} language{'s' * (len(done) != 1)}."
-            st.rerun()
-        except AppError as e:
-            st.error(f"{e.message}  \n_Category: `{e.category}`_")
-
-
 # ---------------------------------------------------------------- your voices
 st.subheader("Your voices")
 if not profiles:
@@ -116,7 +88,6 @@ else:
                         tts.delete_profile(name)
                         ss["flash"] = f"Deleted '{name}'."
                         st.rerun()
-        language_status(name, name)
         if test:
             try:
                 with st.spinner(f"Speaking in '{name}'…"):
@@ -266,13 +237,7 @@ if st.button("Create voice", type="primary", disabled=not (wav and consent and n
         ss.pop("takes", None)  # the kept recordings are no longer needed
         ss["tune_next"] = res["name"]
         ss.pop("compare", None)
-        summary = ""
-        try:  # the voice trains itself for every language of the model, no extra click
-            auto_tune(res["name"])
-            summary = " Tuned for every language."
-        except AppError as e:
-            summary = f" Automatic language tuning did not finish: {e.message}"
-        ss["flash"] = (f"Voice '{res['name']}' saved in {time.perf_counter() - t:.1f}s.{note}{summary} "
+        ss["flash"] = (f"Voice '{res['name']}' saved in {time.perf_counter() - t:.1f}s.{note} "
                        "Next: choose how it sounds at the bottom of this page.")
         st.rerun()
     except AppError as e:

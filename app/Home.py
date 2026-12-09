@@ -73,14 +73,7 @@ with st.container(key="pv-toolbar"):
                          help="Start talking while the answer is still being written.")
 ss["use_web"] = use_web
 ss["fast"] = fast
-defaults = tts.language_defaults()
-by_language = False
-if defaults:  # set automatically when a voice is tuned
-    by_language = st.toggle("🌐 Best voice for each language", value=ss.get("by_language", True),
-                            help="Speak each reply in the voice you set as default for its language: "
-                                 + ", ".join(f"{models.LANGUAGE_NAMES[c].split(' (')[0]}: {v}" for c, v in defaults.items())
-                                 + ". Other languages use the voice picked above.")
-    ss["by_language"] = by_language
+ss.setdefault("lang_voices", {})  # {language code: voice}, picked by this visitor for their own session
 if fast:
     with st.container(key="pvsound-unlock"):
         player.prepare()
@@ -88,6 +81,20 @@ if fast:
 with st.sidebar:
     with st.expander("🌐 Voice model & language", expanded=False):
         ui.model_switcher("home", compact=True)
+    if len(voices) > 1 and len(models.current()["languages"]) > 1:
+        with st.expander("🗣️ Voice for each language", expanded=False):
+            st.caption("Some voices sound worse in some languages. Pick the voice you like best for each one. "
+                       "Languages left on the first choice use the voice picked above.")
+            same = "Same as above"
+            for code in models.current()["languages"]:
+                current = ss["lang_voices"].get(code)
+                options = [same, *voices]
+                picked = st.selectbox(models.LANGUAGE_NAMES[code], options, key=f"lang_voice_{code}",
+                                      index=options.index(current) if current in voices else 0)
+                if picked == same:
+                    ss["lang_voices"].pop(code, None)
+                else:
+                    ss["lang_voices"][code] = picked
     st.subheader("Settings")
     if auth.can_manage_voices(s, ss.get("admin", False)):  # visitors on a public link keep the default prompt
         ss["prompt"] = st.text_area("System prompt", ss["prompt"], height=140)
@@ -193,7 +200,7 @@ def process(audio_bytes=None, text=None):
             audio_bytes, ss["history"], ss["prompt"], text=text, profile=voice, use_web=use_web,
             on_status=on_status,
             on_audio=say if fast else None, on_text=show_text, on_question=question_slot.write,
-            by_language=by_language,
+            voices=ss["lang_voices"],
         )
         if result.status != "success":
             if not writing["started"]:
