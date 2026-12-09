@@ -20,28 +20,32 @@ ui.setup_page("Assistant", "🎙️")
 chat_style.apply()
 s = get_settings()
 
-ui.hero("🎙️ Voice assistant", "Type a message or tap the mic, and hear the answer in your own voice.")
-
 
 def secs(ms):
     return "n/a" if ms is None else f"{ms / 1000:.1f} s"
 
 
-today = store.summarize(store.query_requests(time.time() - 86400))
-ui.kpis([
-    ("Asked today", today["total"], f"{today['failed']} failed" if today["failed"] else "all answered", "good"),
-    ("Avg response", secs(today["avg_total_ms"]), "last 24 hours", ""),
-    ("First word", secs(today["avg_first_audio_ms"]), "fast replies", "teal"),
-    ("Voices", len(tts.list_profiles()), "profiles ready" if tts.profile_exists() else "create one first",
-     "" if tts.profile_exists() else "warn"),
-])
+ready = tts.profile_exists() and bool(s.groq_api_key)
+chat_style.header("Voice assistant", "Type or talk · every reply comes as text + voice", ready,
+                  "All systems ready" if ready else "Setup needed")
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"))
-ui.chips([
-    ("Voice profile ready", "ok") if tts.profile_exists() else ("No voice profile yet", "warn"),
-    ("Groq key set", "ok") if s.groq_api_key else ("Groq key missing", "bad"),
-    (f"Model: {models.current()['key']}", ""), (f"ASR {s.asr_model_label}", ""), (f"LLM {s.llm_model}", ""), (f"TTS {tts.MODEL_NAME}", ""),
-])
+with st.container(key="pv-status"):
+    with st.expander("System status & today", expanded=False):
+        today = store.summarize(store.query_requests(time.time() - 86400))
+        ui.kpis([
+            ("Asked today", today["total"], f"{today['failed']} failed" if today["failed"] else "all answered", "good"),
+            ("Avg response", secs(today["avg_total_ms"]), "last 24 hours", ""),
+            ("First word", secs(today["avg_first_audio_ms"]), "fast replies", "teal"),
+            ("Voices", len(tts.list_profiles()), "profiles ready" if tts.profile_exists() else "create one first",
+             "" if tts.profile_exists() else "warn"),
+        ])
+        ui.chips([
+            ("Voice profile ready", "ok") if tts.profile_exists() else ("No voice profile yet", "warn"),
+            ("Groq key set", "ok") if s.groq_api_key else ("Groq key missing", "bad"),
+            (f"Model: {models.current()['key']}", ""), (f"ASR {s.asr_model_label}", ""), (f"LLM {s.llm_model}", ""),
+            (f"TTS {tts.MODEL_NAME}", ""),
+        ])
 
 ss = st.session_state
 ss.setdefault("history", [])  # [{'role','content'}] for the LLM
@@ -50,16 +54,24 @@ ss.setdefault("prompt", s.system_prompt)
 
 voices = [p["name"] for p in tts.list_profiles()]
 voice = None
-if voices:
-    # Each visitor picks a voice for their own session; it does not change the default for others.
-    preferred = ss.get("chosen_voice") if ss.get("chosen_voice") in voices else tts.active_profile()
-    voice = st.selectbox("🔊 Answer in this voice", voices, index=voices.index(preferred))
-    ss["chosen_voice"] = voice
-use_web = st.toggle("🌐 Search the web for fresh facts", value=ss.get("use_web", s.live_data),
-                    help="Searches and reads web pages, news, market prices and weather. Your search words are sent "
-                         "to those services. Answers take a little longer.")
+with st.container(key="pv-toolbar"):
+    voice_col, web_col, fast_col = st.columns([1.3, 1, 1.4], vertical_alignment="center")
+    with voice_col:
+        if voices:
+            # Each visitor picks a voice for their own session; it does not change the default for others.
+            preferred = ss.get("chosen_voice") if ss.get("chosen_voice") in voices else tts.active_profile()
+            voice = st.selectbox("🔊 Answer in this voice", voices, index=voices.index(preferred))
+            ss["chosen_voice"] = voice
+        else:
+            st.caption("No voice yet")
+    with web_col:
+        use_web = st.toggle("🌐 Web search", value=ss.get("use_web", s.live_data),
+                            help="Searches and reads web pages, news, market prices and weather. Your search words are "
+                                 "sent to those services. Answers take a little longer.")
+    with fast_col:
+        fast = st.toggle("⚡ Fast reply", value=ss.get("fast", s.fast_reply),
+                         help="Start talking while the answer is still being written.")
 ss["use_web"] = use_web
-fast = st.toggle("⚡ Fast reply: start talking while the answer is still being written", value=ss.get("fast", s.fast_reply))
 ss["fast"] = fast
 if fast:
     with st.container(key="pvsound-unlock"):
@@ -73,6 +85,7 @@ with st.sidebar:
         ss["prompt"] = st.text_area("System prompt", ss["prompt"], height=140)
     timed = [t["ms"] for t in ss["turns"] if t.get("ms")]
     if timed:
+        st.markdown(chat_style.timing_card(timed[-1]), unsafe_allow_html=True)
         st.markdown("**This session**")
         fig = go.Figure()
         for key, label, colour in (("asr", "Listen", ui.PALETTE["asr"]), ("llm", "Think", ui.PALETTE["llm"]),
@@ -85,7 +98,7 @@ with st.sidebar:
         fig.update_yaxes(title="seconds")
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
         st.caption(f"{len(timed)} questions · average {sum(m['total'] for m in timed) / len(timed) / 1000:.1f} s")
-    if st.button("Clear conversation"):
+    if st.button("＋ New chat", use_container_width=True):
         ss["history"], ss["turns"] = [], []
         st.rerun()
 
@@ -97,14 +110,9 @@ if not s.groq_api_key:
 # Pinned to the bottom of the page: text box with the microphone on its right.
 message = st.chat_input("Type a message, or tap the mic to speak…", accept_audio=True, key="composer")
 
-def show_sources(sources) -> None:
-    if sources:
-        links = " · ".join(f"[{x['name']}]({x['url'].replace('(', '%28').replace(')', '%29')})" for x in sources)
-        st.caption(f"🌐 Sources: {links}")
-
-
 def reply_area(turn_id: str):
     """The top of an assistant reply. Live and past replies share this layout, so nothing is left behind on screen."""
+    st.markdown(chat_style.badge(), unsafe_allow_html=True)
     text_slot = st.empty()
     sound = st.container(key=f"pvsound-{turn_id}")  # hidden: holds the audio pieces of a fast reply
     status = st.status("Thinking…", expanded=False)
@@ -114,8 +122,9 @@ def reply_area(turn_id: str):
 def reply_end(turn: dict, autoplay: bool = False) -> None:
     cards.show(turn.get("cards"), turn.get("images"))  # links first, then the player
     st.audio(turn["wav"], format="audio/wav", autoplay=autoplay)
-    st.caption(f"AI-generated voice: {turn['voice']}")
-    show_sources(turn.get("sources"))
+    ms = turn.get("ms") or {}
+    st.markdown(chat_style.meta(turn.get("first_ms"), ms.get("total"), turn.get("voice"), turn.get("sources")),
+                unsafe_allow_html=True)
 
 
 for turn in ss["turns"]:
@@ -187,7 +196,7 @@ def process(audio_bytes=None, text=None):
         status.update(label=timing, state="complete")
         answer_slot.write(result.answer)
         turn = {"id": turn_id, "q": result.question, "a": result.answer, "wav": result.audio_wav, "voice": voice,
-                "timing": timing, "ms": dict(result.timings_ms), "sources": result.sources, "cards": result.cards, "images": result.images}
+                "timing": timing, "ms": dict(result.timings_ms), "first_ms": result.first_audio_ms, "sources": result.sources, "cards": result.cards, "images": result.images}
         # In fast mode the reply has already been played piece by piece: the player is for replaying it.
         reply_end(turn, autoplay=not fast)
     ss["history"] += [{"role": "user", "content": result.question},

@@ -2,6 +2,21 @@
 primaryColor = "#4f46e5"
 font = "sans serif"
 
+# Colours come from the design canvas (warm neutral light theme, deep neutral dark theme).
+[theme.light]
+backgroundColor = "#F7F6F3"
+secondaryBackgroundColor = "#F0EEE9"
+textColor = "#16171B"
+primaryColor = "#4F46E5"
+borderColor = "#E2DFD8"
+
+[theme.dark]
+backgroundColor = "#0F1013"
+secondaryBackgroundColor = "#14161A"
+textColor = "#ECEDEF"
+primaryColor = "#6359F0"
+borderColor = "#2B2E36"
+
 [client]
 toolbarMode = "minimal"
 
