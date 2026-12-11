@@ -89,7 +89,7 @@ def test_synthesize_applies_tuning_and_profile(monkeypatch):
     monkeypatch.setattr(tts, "_get_model", lambda: fake)
     monkeypatch.setattr(tts, "_load_state", lambda name: f"state-{name}")
     wav, secs = tts.synthesize("hello", tuning={"temp": 0.7, "steps": 2, "eos_threshold": -3})
-    assert secs == pytest.approx(1.0) and wav[:4] == b"RIFF"
+    assert secs == pytest.approx(1.0 + tts.RAMP_OUT_S) and wav[:4] == b"RIFF"  # plus the soft ending
     assert fake.seen == ("state-a", "hello", 0.7, 2, -3.0)
     tts.save_tuning({"temp": 0.5})
     tts.synthesize("hi")  # uses the saved tuning when none is given
@@ -282,7 +282,7 @@ def test_the_multilingual_model_speaks_pieces_and_english_is_untouched(monkeypat
     models.set_active_key("multilingual")
     out = list(tts._spoken_chunks(Model(), None, long))
     assert len(calls) > 1 and all(kw == {"max_tokens": 30} for _, kw in calls)
-    assert len(out) == 2 * len(calls) - 1  # a short pause between pieces
+    assert len(out) == 3 * len(calls) - 1  # each piece, its soft ending, and a short pause between pieces
     calls.clear()
     models.set_active_key("english")
     list(tts._spoken_chunks(Model(), None, long))

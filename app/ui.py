@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import threading
 
+import pandas  # noqa: F401  # loaded here, before the warm-up thread starts: two threads importing pandas at once fail
 import streamlit as st
 
 import auth

@@ -175,18 +175,31 @@ def split_for_model(text: str, count, budget: int) -> list[str]:
 
 
 BREATH_S = 0.08
+FADE_IN_S, RAMP_OUT_S = 0.003, 0.006
+
+
+def _fade_in(x: np.ndarray, rate: int) -> np.ndarray:
+    """Start from silence over a few milliseconds, so audio that begins mid-wave does not tick."""
+    n = min(int(rate * FADE_IN_S), x.size)
+    if n:
+        x = x.copy()
+        x[:n] *= np.linspace(0.0, 1.0, n, dtype=np.float32)
+    return x
+
+
+def _ramp_out(last: float, rate: int) -> np.ndarray:
+    """A few milliseconds that carry the last sample down to zero: appended to audio that stops abruptly, so it ends
+    without a click. It continues the wave from where it was, so it adds no step of its own."""
+    return float(last) * np.linspace(1.0, 0.0, int(rate * RAMP_OUT_S), dtype=np.float32)
 
 
 def _breath(tail: np.ndarray, rate: int) -> np.ndarray:
     """The pause between two spoken pieces: not digital silence, which sounds like the sound cutting out, but the
-    room tone at the end of the piece before it. It starts where that piece stopped, so there is no step."""
+    room tone of the piece before it (`tail`), faded in from zero because the piece before has just been ramped out."""
     n = int(rate * BREATH_S)
     end = tail[-int(rate * 0.02):] if tail.size else np.zeros(1, dtype=np.float32)
     level = min(float(np.sqrt(np.mean(end.astype(np.float64) ** 2))), 0.003)  # room tone, never a loud echo
-    noise = np.random.default_rng().standard_normal(n).astype(np.float32) * level
-    ramp = int(rate * 0.004)
-    noise[:ramp] += float(tail[-1] if tail.size else 0.0) * np.linspace(1.0, 0.0, ramp, dtype=np.float32)
-    return noise
+    return _fade_in(np.random.default_rng().standard_normal(n).astype(np.float32) * level, rate)
 
 
 def _spoken_chunks(model, state, text: str, key: str | None = None):
@@ -195,15 +208,19 @@ def _spoken_chunks(model, state, text: str, key: str | None = None):
     if not budget:
         yield from model.generate_audio_stream(state, text)
         return
+    rate = int(model.sample_rate)
     pieces = split_for_model(text, _token_counter(model), budget)
     tail = np.zeros(1, dtype=np.float32)
     for n, piece in enumerate(pieces):
         if n:  # a short breath between pieces, so they don't run together
-            yield _breath(tail, int(model.sample_rate))
+            yield _breath(tail, rate)
+        first = True
         for chunk in model.generate_audio_stream(state, piece, max_tokens=budget):
             tail = np.asarray(chunk.detach().cpu().numpy() if hasattr(chunk, "detach") else chunk,
                               dtype=np.float32).reshape(-1)
-            yield chunk
+            yield _fade_in(tail, rate) if first else tail  # each piece starts from silence and ends on a ramp
+            first = False
+        yield _ramp_out(tail[-1] if tail.size else 0.0, rate)
 
 
 def _get_model(key: str | None = None):
@@ -718,6 +735,7 @@ def synthesize_stream(text: str, profile: str | None = None, tuning: dict | None
         rate = int(model.sample_rate)
         shaping = effects.active(t)  # effects need the whole sentence: pieces processed alone would click
         held, size, wanted = [], 0, float("inf") if shaping else first_chunk_s * rate
+        started, last = False, 0.0
         try:
             for piece in _spoken_chunks(model, state, text[:MAX_TEXT_CHARS], key):
                 samples = np.asarray(piece.detach().cpu().numpy() if hasattr(piece, "detach") else piece,
@@ -725,13 +743,20 @@ def synthesize_stream(text: str, profile: str | None = None, tuning: dict | None
                 held.append(samples)
                 size += samples.size
                 if size >= wanted:
-                    yield np.concatenate(held), rate
+                    block = np.concatenate(held)
+                    last = block[-1]
+                    yield (block if started else _fade_in(block, rate)), rate
+                    started = True
                     held, size, wanted = [], 0, chunk_s * rate
         except Exception as e:
             raise AppError("tts", f"Speech generation failed: {e}") from e
         if held:
             samples = np.concatenate(held)
-            yield (effects.apply(samples, rate, t) if shaping else samples), rate
+            samples = effects.apply(samples, rate, t) if shaping else samples
+            last = samples[-1] if samples.size else last
+            yield np.concatenate([samples if started else _fade_in(samples, rate), _ramp_out(last, rate)]), rate
+        elif started:
+            yield _ramp_out(last, rate), rate  # the speech ended exactly on a block: still end it softly
 
 
 # ---------------------------------------------------------------- fillers and warm-up
@@ -817,4 +842,6 @@ def synthesize(text: str, profile: str | None = None, tuning: dict | None = None
         samples = np.asarray(audio.detach().cpu().numpy() if hasattr(audio, "detach") else audio, dtype=np.float32).reshape(-1)
         rate = int(model.sample_rate)
     samples = effects.apply(samples, rate, t)
+    if samples.size:  # start and end softly so a cut mid-wave does not tick
+        samples = np.concatenate([_fade_in(samples, rate), _ramp_out(samples[-1], rate)])
     return float_to_wav(samples, rate), len(samples) / rate

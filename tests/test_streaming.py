@@ -160,7 +160,7 @@ def test_stream_groups_small_pieces(monkeypatch):
     monkeypatch.setattr(tts, "_get_model", lambda: FakeModel())
     monkeypatch.setattr(tts, "_load_state", lambda name: "state")
     sizes = [x.size for x, _ in tts.synthesize_stream("hello", first_chunk_s=0.4, chunk_s=0.8)]
-    assert sizes == [400, 800, 800, 500]  # quick first piece, then larger ones; nothing lost
+    assert sizes == [400, 800, 800, 500 + int(1000 * tts.RAMP_OUT_S)]  # quick first piece, larger ones; nothing lost, soft end
     assert not tts._lock.locked()
 
 

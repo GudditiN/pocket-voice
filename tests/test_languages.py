@@ -186,9 +186,17 @@ def test_loud_peaks_are_rounded_not_clipped_and_quiet_audio_is_untouched():
     assert loud[0] < 0.95 and loud[1] > loud[0] and loud[2] < 0  # still ordered, sign kept, no flat top
 
 
-def test_the_pause_between_pieces_is_room_tone_that_starts_where_the_last_piece_stopped():
+def test_the_pause_between_pieces_is_faded_room_tone():
     tail = (0.06 * np.sin(np.arange(2000) / 7)).astype(np.float32)
     gap = tts._breath(tail, 24000)
     assert gap.size == int(24000 * tts.BREATH_S) and np.any(gap != 0)  # not digital silence
-    assert abs(gap[0] - tail[-1]) < 0.02 and np.abs(gap).max() < 0.07  # no step at the join, nothing loud
+    assert gap[0] == 0 and np.abs(gap).max() < 0.02  # starts from zero (the piece before ends on a ramp), quiet
     assert np.abs(tts._breath(np.zeros(1, dtype=np.float32), 24000)).max() == 0  # a silent tail stays silent
+
+
+def test_audio_starts_and_ends_without_a_step():
+    wave = (0.5 * np.ones(4800)).astype(np.float32)  # worst case: a wave cut at full height
+    start = tts._fade_in(wave, 24000)
+    assert start[0] == 0 and start[-1] == 0.5 and start.size == wave.size
+    end = tts._ramp_out(0.5, 24000)
+    assert end[0] == 0.5 and end[-1] == 0 and np.all(np.diff(end) <= 0)  # starts where the audio stopped, ends at 0

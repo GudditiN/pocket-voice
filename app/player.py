@@ -18,7 +18,7 @@ _JS = """
   const w = window;
   const P = w.pvPlayer || (w.pvPlayer = {ctx: null, turn: null, nodes: [], next: 0, seen: new Set(),
                                           chain: Promise.resolve(), filler: null, played: []});
-  if (!P.ctx) P.ctx = new (w.AudioContext || w.webkitAudioContext)();
+  if (!P.ctx) P.ctx = (() => { try { return new (window.AudioContext || window.webkitAudioContext)({sampleRate: 24000}); } catch (e) { return new (window.AudioContext || window.webkitAudioContext)(); } })();
   if (P.turn !== m.turn) {
     P.nodes.forEach(n => { try { n.stop(); } catch (e) {} });
     Object.assign(P, {turn: m.turn, nodes: [], next: 0, filler: null, played: [], chain: Promise.resolve(), paused: false});
@@ -53,6 +53,8 @@ _JS = """
 """
 
 
+# The model speaks at 24,000 Hz: a player at the same rate does not resample each piece (resampling every piece on its
+# own can leave a tick at each join).
 _UNLOCK = """
 (() => {
   const w = window;
@@ -61,7 +63,7 @@ _UNLOCK = """
   w.pvUnlock = () => {
     const P = w.pvPlayer || (w.pvPlayer = {ctx: null, turn: null, nodes: [], next: 0, seen: new Set(),
                                            chain: Promise.resolve(), filler: null, played: []});
-    if (!P.ctx) P.ctx = new (w.AudioContext || w.webkitAudioContext)();
+    if (!P.ctx) P.ctx = (() => { try { return new (window.AudioContext || window.webkitAudioContext)({sampleRate: 24000}); } catch (e) { return new (window.AudioContext || window.webkitAudioContext)(); } })();
     if (P.ctx.state !== "running" && !P.paused) P.ctx.resume();
   };
   ["pointerdown", "keydown", "touchstart"].forEach(e => document.addEventListener(e, w.pvUnlock, true));
