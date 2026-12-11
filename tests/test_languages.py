@@ -92,3 +92,67 @@ def test_the_test_question_exists_in_every_language_and_is_read_as_that_language
         assert "Docker" in text
         if code not in ("en", "mr"):  # Marathi shares Devanagari with Hindi
             assert models.detect_language(text) == code, code
+
+
+def test_page_controls_are_applied_over_the_voice_settings(monkeypatch):
+    import pipeline
+
+    voice("a")
+    tts.save_tuning({"temp": 0.5, "speed": 1.1}, voice="a")
+    seen = []
+    monkeypatch.setattr(tts, "synthesize", lambda text, profile=None, tuning=None: (seen.append(tuning) or b"RIFF", 1.0))
+    monkeypatch.setattr(pipeline.llm, "answer", lambda *a, **k: ("Fine.", {}))
+    pipeline.run_turn(None, [], None, text="hi", profile="a", controls={"speed": 0.9, "pitch": -2.0})
+    assert seen[-1]["speed"] == 0.9 and seen[-1]["pitch"] == -2.0 and seen[-1]["temp"] == 0.5
+    pipeline.run_turn(None, [], None, text="hi", profile="a")
+    assert seen[-1] is None  # nothing changed on the page: the saved settings apply as before
+
+
+def test_home_shows_speed_pitch_and_clarity_and_sends_changes(monkeypatch):
+    from pathlib import Path
+
+    import pipeline
+    from streamlit.testing.v1 import AppTest
+
+    voice("a")
+    got = {}
+
+    def fake_turn(audio, history, prompt, **kw):
+        got.update(kw)
+        return pipeline.TurnResult("id", status="success", question="q", answer="a", audio_wav=b"RIFF",
+                                   timings_ms={"total": 1})
+
+    monkeypatch.setattr(pipeline, "run_turn", fake_turn)
+    home = str(Path(__file__).resolve().parent.parent / "app" / "Home.py")
+    at = AppTest.from_file(home, default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert [s.label for s in at.slider] == ["Speed", "Pitch"] and at.select_slider[0].label == "Clarity"
+    at.chat_input[0].set_value("hello").run()
+    assert got["controls"] == {}  # untouched: nothing overrides the voice
+    at.slider[0].set_value(1.2).run()
+    at.select_slider[0].set_value(2).run()
+    at.chat_input[0].set_value("again").run()
+    assert not at.exception, at.exception
+    assert got["controls"] == {"speed": 1.2, "clean": 2}
+
+
+def test_saving_the_controls_makes_them_the_point_reset_returns_to():
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    voice("a")
+    home = str(Path(__file__).resolve().parent.parent / "app" / "Home.py")
+    at = AppTest.from_file(home, default_timeout=60).run()
+    at.slider[0].set_value(1.2).run()
+    at.button(key="ctl_reset_a").click().run()
+    assert at.slider[0].value == 1.0  # reset: back to the saved settings
+    at.slider[0].set_value(1.2).run()
+    at.select_slider[0].set_value(2).run()
+    at.button(key="ctl_save_a").click().run()
+    assert not at.exception, at.exception
+    saved = tts.get_tuning("a")
+    assert saved["speed"] == 1.2 and saved["clean"] == 2  # the new saved point
+    at.slider[0].set_value(0.9).run()
+    at.button(key="ctl_reset_a").click().run()
+    assert at.slider[0].value == 1.2 and at.select_slider[0].value == 2  # reset returns to what was saved

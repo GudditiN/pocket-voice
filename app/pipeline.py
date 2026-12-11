@@ -40,8 +40,17 @@ class TurnResult:
 MAX_QUESTION_CHARS = 1000
 
 
+def _controls(voice: str | None, controls: dict | None) -> dict:
+    """Keyword arguments for the speech call: the voice's saved settings with the page's speed, pitch and clarity on
+    top. Empty when nothing was changed, so the saved settings apply as usual."""
+    if not controls:
+        return {}
+    return {"tuning": {**tts.get_tuning(voice or tts.active_profile()), **controls}}
+
+
 def _reply_while_writing(r: TurnResult, usage: dict, history, system_prompt, use_web, profile, started,
-                         on_status, on_text, on_audio, voices: dict | None = None) -> None:
+                         on_status, on_text, on_audio, voices: dict | None = None,
+                         controls: dict | None = None) -> None:
     """Read the answer as it streams and speak it sentence by sentence."""
     splitter, said, spoken, rate = SentenceStream(), [], [], None
     waiting = {"llm": 0.0, "tts": 0.0}
@@ -59,7 +68,7 @@ def _reply_while_writing(r: TurnResult, usage: dict, history, system_prompt, use
         t = time.perf_counter()
         voice = tts.voice_for(piece, profile, voices)
         r.voice = voice or tts.active_profile()
-        for samples, rate in tts.synthesize_stream(piece, profile=voice):
+        for samples, rate in tts.synthesize_stream(piece, profile=voice, **_controls(voice, controls)):
             if r.first_audio_ms is None:
                 r.first_audio_ms = (time.perf_counter() - started) * 1000
             spoken.append(samples)
@@ -89,7 +98,8 @@ def run_turn(audio_bytes: bytes | None, history: list[dict], system_prompt: str 
              profile: str | None = None, use_web: bool = False,
              on_audio: Callable[[bytes], None] | None = None,
              on_text: Callable[[str], None] = lambda s: None,
-             on_question: Callable[[str], None] = lambda s: None, voices: dict | None = None) -> TurnResult:
+             on_question: Callable[[str], None] = lambda s: None, voices: dict | None = None,
+             controls: dict | None = None) -> TurnResult:
     """One turn. Pass a recording (audio_bytes), or typed text to skip speech recognition.
 
     profile: name of the voice that speaks the answer (default: the active one).
@@ -97,6 +107,7 @@ def run_turn(audio_bytes: bytes | None, history: list[dict], system_prompt: str 
     pieces to on_audio and the text so far to on_text.
     voices: {language code: voice name} picked by the user; each sentence is spoken in the voice picked for its
     language. `profile` speaks the languages without a pick.
+    controls: {"speed", "pitch", "clean"} chosen on the page, applied over the voice's saved settings.
     """
     s = get_settings()
     r = TurnResult(request_id=uuid.uuid4().hex[:12])
@@ -133,11 +144,11 @@ def run_turn(audio_bytes: bytes | None, history: list[dict], system_prompt: str 
             t = time.perf_counter()
             voice = tts.voice_for(r.answer, profile, voices)
             r.voice = voice or tts.active_profile()
-            r.audio_wav, r.out_audio_s = tts.synthesize(r.answer, profile=voice)
+            r.audio_wav, r.out_audio_s = tts.synthesize(r.answer, profile=voice, **_controls(voice, controls))
             r.timings_ms["tts"] = (time.perf_counter() - t) * 1000
         else:
             _reply_while_writing(r, usage, history, system_prompt, use_web, profile, t0, on_status, on_text, on_audio,
-                                 voices)
+                                 voices, controls)
         r.sources = usage.get("sources", [])
         r.cards, r.images = usage.get("cards", []), usage.get("images", [])
         r.status = "success"
