@@ -108,7 +108,7 @@ def test_page_controls_are_applied_over_the_voice_settings(monkeypatch):
     assert seen[-1] is None  # nothing changed on the page: the saved settings apply as before
 
 
-def test_home_shows_speed_pitch_and_clarity_and_sends_changes(monkeypatch):
+def test_home_shows_speed_pitch_and_clarity_and_sends_clarity(monkeypatch):
     from pathlib import Path
 
     import pipeline
@@ -130,10 +130,12 @@ def test_home_shows_speed_pitch_and_clarity_and_sends_changes(monkeypatch):
     at.chat_input[0].set_value("hello").run()
     assert got["controls"] == {}  # untouched: nothing overrides the voice
     at.slider[0].set_value(1.2).run()
-    at.select_slider[0].set_value(2).run()
     at.chat_input[0].set_value("again").run()
+    assert got["controls"] == {}  # speed and pitch are applied live in the browser, not when generating
+    at.select_slider[0].set_value(2).run()
+    at.chat_input[0].set_value("third").run()
     assert not at.exception, at.exception
-    assert got["controls"] == {"speed": 1.2, "clean": 2}
+    assert got["controls"] == {"clean": 2}  # clarity is applied to the next reply
 
 
 def test_saving_the_controls_makes_them_the_point_reset_returns_to():
@@ -156,3 +158,19 @@ def test_saving_the_controls_makes_them_the_point_reset_returns_to():
     at.slider[0].set_value(0.9).run()
     at.button(key="ctl_reset_a").click().run()
     assert at.slider[0].value == 1.2 and at.select_slider[0].value == 2  # reset returns to what was saved
+
+
+def test_live_speed_and_pitch_are_sent_to_the_browser_as_changes_from_the_saved_voice():
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    voice("a")
+    tts.save_tuning({"speed": 1.0, "pitch": 1.0}, voice="a")
+    home = str(Path(__file__).resolve().parent.parent / "app" / "Home.py")
+    at = AppTest.from_file(home, default_timeout=60).run()
+    at.slider[0].set_value(1.2).run()  # speed 1.2 over a saved 1.0
+    at.slider[1].set_value(3.0).run()  # pitch 3 over a saved 1
+    assert not at.exception, at.exception
+    page = " ".join(str(getattr(e, "value", "")) for e in at.get("html"))
+    assert "pvLive = {speed: 1.2000, pitch: 2.000}" in page
