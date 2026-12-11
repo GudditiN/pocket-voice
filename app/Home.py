@@ -74,9 +74,8 @@ with st.container(key="pv-toolbar"):
                          help="Start talking while the answer is still being written.")
 ss["use_web"] = use_web
 ss["fast"] = fast
-if fast:
-    with st.container(key="pvsound-unlock"):
-        player.prepare()
+with st.container(key="pvsound-unlock"):  # replies are played by the browser player, fast or not
+    player.prepare()
 
 lang_voices = store.language_voices()  # {language code: voice}, saved in the database
 with st.sidebar:
@@ -118,12 +117,16 @@ with st.sidebar:
         clean = st.select_slider("Clarity", options=list(range(len(effects.CLEAN_LEVELS))), value=int(base["clean"]),
                                  format_func=lambda i: effects.CLEAN_LEVELS[i].capitalize(), key=f"ctl_clean_{tag}",
                                  help="Cleans hiss and noise from the speech. If the voice turns muffled, go lower.")
-        controls = {k: v for k, v in (("speed", speed), ("pitch", pitch), ("clean", clean)) if v != base[k]}
+        # Speed and pitch are applied in the browser, so they reach audio that is playing now. Clarity is noise cleanup
+        # of the generated audio: it applies to the next reply.
+        controls = {"clean": clean} if clean != base["clean"] else {}
+        changed = bool(controls) or speed != base["speed"] or pitch != base["pitch"]
+        live_speed, live_pitch = speed / base["speed"], pitch - base["pitch"]
         can_save = bool(voice) and auth.can_manage_voices(s, ss.get("admin", False))
-        st.caption("Changed from this voice's saved settings. Applies to the next reply. Fast replies start a little "
-                   "later, because each sentence is finished before it is shaped." if controls else
-                   "These are this voice's saved settings.")
-        if controls:
+        st.caption("Speed and pitch change what you hear right away, even a reply that is still playing. Clarity applies "
+                   "to the next reply. Save keeps these for the voice; otherwise they last for this session."
+                   if changed else "These are this voice's saved settings.")
+        if changed:
             reset_col, save_col = st.columns(2)
             if reset_col.button("↩ Reset", key=f"ctl_reset_{tag}", use_container_width=True,
                                 help="Go back to the saved settings."):
@@ -132,7 +135,7 @@ with st.sidebar:
                 st.rerun()
             if can_save and save_col.button("💾 Save", key=f"ctl_save_{tag}", use_container_width=True, type="primary",
                                             help="Keep these as this voice's settings. Reset then comes back to them."):
-                tts.save_tuning({**base, **controls}, voice=voice)
+                tts.save_tuning({**base, "speed": speed, "pitch": pitch, "clean": clean}, voice=voice)
                 ss["flash"] = f"Saved speed, pitch and clarity for '{voice}'."
                 st.rerun()
     st.subheader("Settings")
@@ -156,6 +159,9 @@ with st.sidebar:
     if st.button("＋ New chat", use_container_width=True):
         ss["history"], ss["turns"] = [], []
         st.rerun()
+
+with st.container(key="pvsound-live"):  # speed and pitch from the sidebar, applied to what is playing
+    player.live(live_speed, live_pitch)
 
 if not voices:
     st.warning("No voice profile yet. Create one on the **Voice Setup** page first.")
@@ -253,8 +259,9 @@ def process(audio_bytes=None, text=None):
         answer_slot.write(result.answer)
         turn = {"id": turn_id, "q": result.question, "a": result.answer, "wav": result.audio_wav, "voice": result.voice or voice,
                 "timing": timing, "ms": dict(result.timings_ms), "first_ms": result.first_audio_ms, "sources": result.sources, "cards": result.cards, "images": result.images}
-        # In fast mode the reply has already been played piece by piece: the player is for replaying it.
-        reply_end(turn, autoplay=not fast)
+        if not fast:  # fast mode has already played it piece by piece; otherwise play the whole reply now
+            say(result.audio_wav)
+        reply_end(turn)  # the player below is for replaying
     ss["history"] += [{"role": "user", "content": result.question},
                       {"role": "assistant", "content": result.answer}]
     ss["turns"].append(turn)

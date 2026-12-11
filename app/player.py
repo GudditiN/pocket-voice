@@ -33,6 +33,9 @@ _JS = """
     const buffer = await P.ctx.decodeAudioData(bytes);
     const source = P.ctx.createBufferSource();
     source.buffer = buffer;
+    const live = w.pvLive || {speed: 1, pitch: 0};
+    source.playbackRate.value = live.speed;
+    source.detune.value = live.pitch * 100 - 1200 * Math.log2(live.speed);  // speed without changing the pitch
     source.connect(P.ctx.destination);
     const now = P.ctx.currentTime;
     if (m.kind !== "filler" && P.filler) {
@@ -41,9 +44,9 @@ _JS = """
     }
     const at = Math.max(now + (m.kind === "filler" ? m.delay : 0.03), P.next);
     source.start(at);
-    P.next = at + buffer.duration;
+    P.next = at + buffer.duration / live.speed;
     P.nodes.push(source);
-    P.played.push({kind: m.kind, at: at, seconds: buffer.duration});
+    P.played.push({kind: m.kind, at: at, seconds: buffer.duration / live.speed});
     if (m.kind === "filler") P.filler = {source: source, at: at};
   }).catch(e => console.warn("pocket-voice audio", e));
 })();
@@ -96,8 +99,21 @@ _CONTROLS = """
     b.innerHTML = icon(!!(P && P.paused));
     b.setAttribute("aria-label", P && P.paused ? "Resume spoken reply" : "Pause spoken reply");
   };
+  // Speed and pitch chosen on the page, as changes to what was generated. They reach audio that is playing now,
+  // audio still to come, and the players of earlier replies (speed only: a player cannot shift pitch).
+  w.pvApplyLive = () => {
+    const live = w.pvLive || {speed: 1, pitch: 0}, P = w.pvPlayer;
+    const cents = live.pitch * 100 - 1200 * Math.log2(live.speed);
+    if (P) P.nodes.forEach(n => { try { n.playbackRate.value = live.speed; n.detune.value = cents; } catch (e) {} });
+    d.querySelectorAll("audio").forEach(a => {
+      if (a.dataset.pvRate === String(live.speed)) return;
+      a.dataset.pvRate = String(live.speed);
+      a.preservesPitch = true;
+      a.playbackRate = live.speed;
+    });
+  };
   d.body.appendChild(b);
-  setInterval(show, 250);
+  setInterval(() => { show(); w.pvApplyLive(); }, 250);
 })();
 """
 
@@ -105,6 +121,13 @@ _CONTROLS = """
 def prepare() -> None:
     """Call once per page render, before any audio is pushed."""
     st.html(f"<script>{_UNLOCK}{_CONTROLS}</script>", unsafe_allow_javascript=True)
+
+
+def live(speed: float, pitch: float) -> None:
+    """Change what is heard right away: `speed` is a factor (1.1 = 10% faster), `pitch` is in semitones. Both are
+    relative to how the audio was generated, and reach audio that is already playing."""
+    st.html(f"<script>window.pvLive = {{speed: {float(speed):.4f}, pitch: {float(pitch):.3f}}};"
+            "window.pvApplyLive && window.pvApplyLive();</script>", unsafe_allow_javascript=True)
 
 
 def push(wav: bytes, turn: str, number: int, kind: str = "speech") -> None:
