@@ -174,6 +174,21 @@ def split_for_model(text: str, count, budget: int) -> list[str]:
     return pieces
 
 
+BREATH_S = 0.08
+
+
+def _breath(tail: np.ndarray, rate: int) -> np.ndarray:
+    """The pause between two spoken pieces: not digital silence, which sounds like the sound cutting out, but the
+    room tone at the end of the piece before it. It starts where that piece stopped, so there is no step."""
+    n = int(rate * BREATH_S)
+    end = tail[-int(rate * 0.02):] if tail.size else np.zeros(1, dtype=np.float32)
+    level = min(float(np.sqrt(np.mean(end.astype(np.float64) ** 2))), 0.003)  # room tone, never a loud echo
+    noise = np.random.default_rng().standard_normal(n).astype(np.float32) * level
+    ramp = int(rate * 0.004)
+    noise[:ramp] += float(tail[-1] if tail.size else 0.0) * np.linspace(1.0, 0.0, ramp, dtype=np.float32)
+    return noise
+
+
 def _spoken_chunks(model, state, text: str, key: str | None = None):
     """The model's audio for a text, piece by piece. Models that need short pieces get them; English is untouched."""
     budget = models.MODELS[key or models.active_key()].get("max_tokens")
@@ -181,10 +196,14 @@ def _spoken_chunks(model, state, text: str, key: str | None = None):
         yield from model.generate_audio_stream(state, text)
         return
     pieces = split_for_model(text, _token_counter(model), budget)
+    tail = np.zeros(1, dtype=np.float32)
     for n, piece in enumerate(pieces):
         if n:  # a short breath between pieces, so they don't run together
-            yield np.zeros(int(model.sample_rate * 0.08), dtype=np.float32)
-        yield from model.generate_audio_stream(state, piece, max_tokens=budget)
+            yield _breath(tail, int(model.sample_rate))
+        for chunk in model.generate_audio_stream(state, piece, max_tokens=budget):
+            tail = np.asarray(chunk.detach().cpu().numpy() if hasattr(chunk, "detach") else chunk,
+                              dtype=np.float32).reshape(-1)
+            yield chunk
 
 
 def _get_model(key: str | None = None):

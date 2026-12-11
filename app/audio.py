@@ -195,9 +195,25 @@ def trim_wav(data: bytes, seconds: float) -> bytes:
     return buf.getvalue()
 
 
+LIMIT_KNEE = 0.9
+
+
+def soft_limit(audio: np.ndarray) -> np.ndarray:
+    """Round off peaks above 0.9 instead of cutting them flat. Anything at or below 0.9 is left exactly as it is,
+    and nothing can exceed 1.0, so a loud syllable no longer crackles."""
+    x = np.asarray(audio, dtype=np.float32)
+    over = np.abs(x) > LIMIT_KNEE
+    if not over.any():
+        return x
+    room = 1.0 - LIMIT_KNEE
+    y = x.copy()
+    y[over] = np.sign(x[over]) * (LIMIT_KNEE + room * np.tanh((np.abs(x[over]) - LIMIT_KNEE) / room))
+    return y
+
+
 def float_to_wav(audio: np.ndarray, sample_rate: int) -> bytes:
-    """Mono float32 [-1, 1] -> 16-bit PCM WAV bytes."""
-    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2")
+    """Mono float32 -> 16-bit PCM WAV bytes. Peaks above 0.9 are limited softly, not clipped."""
+    pcm = (np.clip(soft_limit(audio), -1.0, 1.0) * 32767).astype("<i2")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)

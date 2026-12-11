@@ -174,3 +174,21 @@ def test_live_speed_and_pitch_are_sent_to_the_browser_as_changes_from_the_saved_
     assert not at.exception, at.exception
     page = " ".join(str(getattr(e, "value", "")) for e in at.get("html"))
     assert "pvLive = {speed: 1.2000, pitch: 2.000}" in page
+
+
+def test_loud_peaks_are_rounded_not_clipped_and_quiet_audio_is_untouched():
+    from audio import soft_limit
+
+    quiet = np.linspace(-0.9, 0.9, 101).astype(np.float32)
+    assert np.array_equal(soft_limit(quiet), quiet)
+    loud = soft_limit(np.array([0.95, 1.5, -3.0, 5.0], dtype=np.float32))
+    assert (np.abs(loud) <= 1.0).all()
+    assert loud[0] < 0.95 and loud[1] > loud[0] and loud[2] < 0  # still ordered, sign kept, no flat top
+
+
+def test_the_pause_between_pieces_is_room_tone_that_starts_where_the_last_piece_stopped():
+    tail = (0.06 * np.sin(np.arange(2000) / 7)).astype(np.float32)
+    gap = tts._breath(tail, 24000)
+    assert gap.size == int(24000 * tts.BREATH_S) and np.any(gap != 0)  # not digital silence
+    assert abs(gap[0] - tail[-1]) < 0.02 and np.abs(gap).max() < 0.07  # no step at the join, nothing loud
+    assert np.abs(tts._breath(np.zeros(1, dtype=np.float32), 24000)).max() == 0  # a silent tail stays silent
