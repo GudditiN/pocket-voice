@@ -8,6 +8,7 @@ import streamlit as st
 import auth
 import cards
 import chat_style
+import effects
 import models
 import pipeline
 import player
@@ -106,6 +107,33 @@ with st.sidebar:
             if st.button(models.LANGUAGE_NAMES[code], key=f"test_q_{code}", use_container_width=True, disabled=not ready,
                          help=models.TEST_QUESTION[code]):
                 ss["pending"] = models.TEST_QUESTION[code]
+                st.rerun()
+    with st.expander("🎚️ Speed, pitch and clarity", expanded=False):
+        base = tts.get_tuning(voice) if voice else dict(tts.DEFAULT_TUNING)
+        tag = voice or "none"  # each voice keeps its own sliders for this session
+        speed = st.slider("Speed", 0.75, 1.3, float(base["speed"]), 0.05, format="%.2f×", key=f"ctl_speed_{tag}",
+                          help="Faster or slower speech, same pitch.")
+        pitch = st.slider("Pitch", -6.0, 6.0, float(base["pitch"]), 0.5, format="%+.1f", key=f"ctl_pitch_{tag}",
+                          help="Semitones: negative is deeper, positive is higher.")
+        clean = st.select_slider("Clarity", options=list(range(len(effects.CLEAN_LEVELS))), value=int(base["clean"]),
+                                 format_func=lambda i: effects.CLEAN_LEVELS[i].capitalize(), key=f"ctl_clean_{tag}",
+                                 help="Cleans hiss and noise from the speech. If the voice turns muffled, go lower.")
+        controls = {k: v for k, v in (("speed", speed), ("pitch", pitch), ("clean", clean)) if v != base[k]}
+        can_save = bool(voice) and auth.can_manage_voices(s, ss.get("admin", False))
+        st.caption("Changed from this voice's saved settings. Applies to the next reply. Fast replies start a little "
+                   "later, because each sentence is finished before it is shaped." if controls else
+                   "These are this voice's saved settings.")
+        if controls:
+            reset_col, save_col = st.columns(2)
+            if reset_col.button("↩ Reset", key=f"ctl_reset_{tag}", use_container_width=True,
+                                help="Go back to the saved settings."):
+                for k in ("speed", "pitch", "clean"):
+                    ss.pop(f"ctl_{k}_{tag}", None)
+                st.rerun()
+            if can_save and save_col.button("💾 Save", key=f"ctl_save_{tag}", use_container_width=True, type="primary",
+                                            help="Keep these as this voice's settings. Reset then comes back to them."):
+                tts.save_tuning({**base, **controls}, voice=voice)
+                ss["flash"] = f"Saved speed, pitch and clarity for '{voice}'."
                 st.rerun()
     st.subheader("Settings")
     if auth.can_manage_voices(s, ss.get("admin", False)):  # visitors on a public link keep the default prompt
@@ -212,7 +240,7 @@ def process(audio_bytes=None, text=None):
             audio_bytes, ss["history"], ss["prompt"], text=text, profile=voice, use_web=use_web,
             on_status=on_status,
             on_audio=say if fast else None, on_text=show_text, on_question=question_slot.write,
-            voices=lang_voices,
+            voices=lang_voices, controls=controls,
         )
         if result.status != "success":
             if not writing["started"]:

@@ -377,7 +377,7 @@ Send people the link and the **password to share**. Press `Ctrl+C` to close the 
 | Page | What to do |
 |---|---|
 | **Voice Setup** | See your voices: **▶ Test**, **⭐ Make default** or **🗑 delete** each one. To add one: name it, pick a reading passage, tick consent, record or upload, keep the takes you like, click **Create voice**. **Compare** picks style, pitch, speed and noise cleanup. |
-| **Assistant** | Choose **Answer in this voice**. Type in the chat box at the bottom, **or** tap the mic on its right: a *Listening* banner appears, tap **✓** to send or **✕** to cancel. Each answer shows which voice spoke it. Edit the system prompt or clear the conversation in the sidebar. |
+| **Assistant** | Choose **Answer in this voice**. Type in the chat box at the bottom, **or** tap the mic on its right: a *Listening* banner appears, tap **✓** to send or **✕** to cancel. Each answer shows which voice spoke it. Change the **speed, pitch and clarity** of the reply in the sidebar (**🎚️ Speed, pitch and clarity**), without leaving the page. **💾 Save** keeps the current values as that voice's settings; **↩ Reset** always goes back to the last saved ones. Edit the system prompt or clear the conversation in the sidebar. |
 | **Dashboard** | Choose 15 min, 1 hour or 24 hours. **System** shows resources; **Voice & usage** shows latency, requests and errors. |
 
 🎤 **Microphone silent?** Open the app in a normal browser tab (not VS Code's preview), allow the mic, pick the right input device, or upload a file instead. Connecting desktop VS Code to the Codespace and opening `http://localhost:8501` is another option.
